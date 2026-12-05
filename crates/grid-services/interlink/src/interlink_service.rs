@@ -6,16 +6,18 @@ use axum::routing::get;
 use axum::{Json, Router};
 use grid_core::ProgramId;
 use grid_programs_interlink::{InterlinkDescriptor, ZMessage};
-use grid_service::{Service, ServiceContext, ServiceDescriptor, ServiceError};
+use grid_service::{RouteInfo, Service, ServiceContext, ServiceDescriptor, ServiceError};
 use serde::Deserialize;
 use std::sync::Arc;
 
+/// Service that provides channel-based messaging over the Interlink program.
 pub struct InterlinkService {
     descriptor: ServiceDescriptor,
     interlink_program_id: ProgramId,
 }
 
 impl InterlinkService {
+    /// Create a new `InterlinkService`, resolving the Interlink v2 program ID.
     pub fn new() -> Result<Self, ServiceError> {
         let pid = InterlinkDescriptor::v2()
             .program_id()
@@ -27,6 +29,7 @@ impl InterlinkService {
                 version: "1.0.0".into(),
                 required_programs: vec![pid],
                 owned_programs: vec![],
+                summary: "A simple message broadcast system to all ZODES on THE GRID.".into(),
             },
             interlink_program_id: pid,
         })
@@ -35,6 +38,7 @@ impl InterlinkService {
 
 impl Default for InterlinkService {
     fn default() -> Self {
+        // INVARIANT: Interlink descriptor program_id uses compile-time constants.
         Self::new().expect("interlink service descriptor should be valid")
     }
 }
@@ -62,6 +66,21 @@ impl Service for InterlinkService {
         tracing::info!("Interlink service stopped");
         Ok(())
     }
+
+    fn route_info(&self) -> Vec<RouteInfo> {
+        vec![
+            RouteInfo {
+                method: "GET",
+                path: "/messages",
+                description: "Fetch messages for a channel",
+            },
+            RouteInfo {
+                method: "GET",
+                path: "/health",
+                description: "Service health check",
+            },
+        ]
+    }
 }
 
 #[derive(Deserialize)]
@@ -71,10 +90,19 @@ struct MessagesQuery {
     from: u64,
 }
 
+const MAX_CHANNEL_LEN: usize = 256;
+
 async fn get_messages(
     State(store): State<Arc<grid_service::ProgramStore>>,
     Query(query): Query<MessagesQuery>,
 ) -> impl IntoResponse {
+    if query.channel.is_empty() || query.channel.len() > MAX_CHANNEL_LEN {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "invalid channel name length" })),
+        )
+            .into_response();
+    }
     let channel_id = grid_programs_interlink::ChannelId::from_str_id(&query.channel);
     let sector_id_bytes = channel_id.sector_id();
     let key = sector_id_bytes.as_bytes();
@@ -111,4 +139,42 @@ async fn get_messages(
 
 async fn health_handler() -> impl IntoResponse {
     Json(serde_json::json!({ "status": "ok" }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grid_service::Service;
+
+    #[test]
+    fn new_succeeds() {
+        let svc = InterlinkService::new().expect("InterlinkService::new() should succeed");
+        assert_eq!(svc.descriptor.name, "INTERLINK");
+    }
+
+    #[test]
+    fn descriptor_has_expected_name_and_version() {
+        let svc = InterlinkService::default();
+        let desc = svc.descriptor();
+        assert_eq!(desc.name, "INTERLINK");
+        assert_eq!(desc.version, "1.0.0");
+        assert!(
+            !desc.required_programs.is_empty(),
+            "should require at least one program"
+        );
+    }
+
+    #[test]
+    fn route_info_contains_expected_paths() {
+        let svc = InterlinkService::default();
+        let routes = svc.route_info();
+
+        assert_eq!(routes.len(), 2);
+
+        assert_eq!(routes[0].method, "GET");
+        assert_eq!(routes[0].path, "/messages");
+
+        assert_eq!(routes[1].method, "GET");
+        assert_eq!(routes[1].path, "/health");
+    }
 }

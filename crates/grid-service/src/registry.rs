@@ -5,13 +5,15 @@ use axum::response::IntoResponse;
 use axum::Router;
 use grid_core::ProgramId;
 use grid_rpc::SectorDispatch;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
-use crate::context::{ServiceContext, ServiceEvent};
+use crate::context::{ServiceContext, ServiceEvent, TopicCommand};
 use crate::descriptor::ServiceId;
 use crate::error::ServiceError;
+use crate::gossip::ServiceGossipHandler;
+use crate::identity::NodeIdentity;
 use crate::service::Service;
 
 /// Manages the lifecycle of all active services on a Zode.
@@ -28,6 +30,12 @@ pub struct ServiceRegistry {
     ephemeral_key: [u8; 32],
     event_tx: broadcast::Sender<ServiceEvent>,
     shutdown: CancellationToken,
+    gossip_handlers: Vec<Arc<dyn ServiceGossipHandler>>,
+    publish_tx: Option<mpsc::Sender<(String, Vec<u8>)>>,
+    topic_tx: Option<mpsc::Sender<TopicCommand>>,
+    direct_tx: Option<mpsc::Sender<(String, String, Vec<u8>)>>,
+    identity: Option<Arc<NodeIdentity>>,
+    proof_registry: Option<Arc<grid_proof::ProofVerifierRegistry>>,
 }
 
 impl Default for ServiceRegistry {
@@ -47,7 +55,38 @@ impl ServiceRegistry {
             ephemeral_key: [0u8; 32],
             event_tx,
             shutdown: CancellationToken::new(),
+            gossip_handlers: Vec::new(),
+            publish_tx: None,
+            topic_tx: None,
+            direct_tx: None,
+            identity: None,
+            proof_registry: None,
         }
+    }
+
+    /// Set the GossipSub publish and topic management channels.
+    ///
+    /// Must be called before `start_all` so that each `ServiceContext`
+    /// receives a clone of these senders.
+    pub fn set_channels(
+        &mut self,
+        publish_tx: mpsc::Sender<(String, Vec<u8>)>,
+        topic_tx: mpsc::Sender<TopicCommand>,
+        direct_tx: mpsc::Sender<(String, String, Vec<u8>)>,
+    ) {
+        self.publish_tx = Some(publish_tx);
+        self.topic_tx = Some(topic_tx);
+        self.direct_tx = Some(direct_tx);
+    }
+
+    /// Set the node identity that will be shared with all service contexts.
+    pub fn set_identity(&mut self, identity: Arc<NodeIdentity>) {
+        self.identity = Some(identity);
+    }
+
+    /// Set the proof verifier registry shared with all service contexts.
+    pub fn set_proof_registry(&mut self, registry: Arc<grid_proof::ProofVerifierRegistry>) {
+        self.proof_registry = Some(registry);
     }
 
     /// Register a service. Does NOT start it yet.
@@ -85,13 +124,25 @@ impl ServiceRegistry {
         self.ephemeral_key = ephemeral_key;
 
         for (&id, service) in &self.services {
-            let ctx = ServiceContext::new(
+            let mut ctx = ServiceContext::new(
                 id,
                 Arc::clone(&sector_dispatch),
                 ephemeral_key,
                 self.event_tx.clone(),
                 self.shutdown.child_token(),
             );
+            if let (Some(ptx), Some(ttx)) = (&self.publish_tx, &self.topic_tx) {
+                ctx.set_channels(ptx.clone(), ttx.clone());
+            }
+            if let Some(dtx) = &self.direct_tx {
+                ctx.set_direct_channel(dtx.clone());
+            }
+            if let Some(ident) = &self.identity {
+                ctx.set_identity(Arc::clone(ident));
+            }
+            if let Some(pr) = &self.proof_registry {
+                ctx.set_proof_registry(Arc::clone(pr));
+            }
 
             if let Err(e) = service.on_start(&ctx).await {
                 error!(
@@ -100,6 +151,10 @@ impl ServiceRegistry {
                     "service failed to start"
                 );
                 return Err(e);
+            }
+
+            if let Some(handler) = service.gossip_handler() {
+                self.gossip_handlers.push(handler);
             }
 
             if let Ok(mut active) = self.active_services.write() {
@@ -162,7 +217,9 @@ impl ServiceRegistry {
             active.remove(id);
         }
 
-        let _ = self.event_tx.send(ServiceEvent::Stopped { service_id: *id });
+        let _ = self
+            .event_tx
+            .send(ServiceEvent::Stopped { service_id: *id });
         info!(service_id = %id, "service stopped");
         Ok(())
     }
@@ -179,9 +236,7 @@ impl ServiceRegistry {
         }
 
         let sector_dispatch = self.sector_dispatch.as_ref().ok_or_else(|| {
-            ServiceError::NotInitialized(
-                "start_all must be called before start_service".into(),
-            )
+            ServiceError::NotInitialized("start_all must be called before start_service".into())
         })?;
 
         let service = self
@@ -189,13 +244,25 @@ impl ServiceRegistry {
             .get(id)
             .ok_or_else(|| ServiceError::NotFound(id.to_hex()))?;
 
-        let ctx = ServiceContext::new(
+        let mut ctx = ServiceContext::new(
             *id,
             Arc::clone(sector_dispatch),
             self.ephemeral_key,
             self.event_tx.clone(),
             self.shutdown.child_token(),
         );
+        if let (Some(ptx), Some(ttx)) = (&self.publish_tx, &self.topic_tx) {
+            ctx.set_channels(ptx.clone(), ttx.clone());
+        }
+        if let Some(dtx) = &self.direct_tx {
+            ctx.set_direct_channel(dtx.clone());
+        }
+        if let Some(ident) = &self.identity {
+            ctx.set_identity(Arc::clone(ident));
+        }
+        if let Some(pr) = &self.proof_registry {
+            ctx.set_proof_registry(Arc::clone(pr));
+        }
 
         service.on_start(&ctx).await?;
 
@@ -203,7 +270,9 @@ impl ServiceRegistry {
             active.insert(*id);
         }
 
-        let _ = self.event_tx.send(ServiceEvent::Started { service_id: *id });
+        let _ = self
+            .event_tx
+            .send(ServiceEvent::Started { service_id: *id });
         info!(service_id = %id, "service started");
         self.contexts.insert(*id, ctx);
         Ok(())
@@ -230,12 +299,13 @@ impl ServiceRegistry {
             if let Some(ctx) = self.contexts.get(&id) {
                 let prefix = format!("/services/{}", id.to_hex());
                 let gate_state = (id, Arc::clone(&self.active_services));
-                let service_router = service
-                    .routes(ctx)
-                    .layer(axum::middleware::from_fn_with_state(
-                        gate_state,
-                        active_service_gate,
-                    ));
+                let service_router =
+                    service
+                        .routes(ctx)
+                        .layer(axum::middleware::from_fn_with_state(
+                            gate_state,
+                            active_service_gate,
+                        ));
                 app = app.nest(&prefix, service_router);
             }
         }
@@ -253,6 +323,9 @@ impl ServiceRegistry {
                     id,
                     descriptor: svc.descriptor().clone(),
                     running,
+                    routes: svc.route_info(),
+                    config_schema: svc.config_schema(),
+                    config: svc.current_config(),
                 }
             })
             .collect();
@@ -264,9 +337,7 @@ impl ServiceRegistry {
     pub fn required_programs(&self) -> HashSet<ProgramId> {
         let mut programs = HashSet::new();
         for service in self.services.values() {
-            if let Ok(ids) = service.descriptor().all_program_ids() {
-                programs.extend(ids);
-            }
+            programs.extend(service.descriptor().all_program_ids());
         }
         programs
     }
@@ -276,16 +347,34 @@ impl ServiceRegistry {
         let mut programs = HashSet::new();
         for (&id, service) in &self.services {
             if self.contexts.contains_key(&id) {
-                if let Ok(ids) = service.descriptor().all_program_ids() {
-                    programs.extend(ids);
-                }
+                programs.extend(service.descriptor().all_program_ids());
             }
         }
         programs
     }
 
+    /// Collect live metrics from all running services.
+    pub fn service_metrics(&self) -> HashMap<String, serde_json::Value> {
+        self.services
+            .iter()
+            .filter(|(id, _)| self.contexts.contains_key(id))
+            .map(|(_, svc)| (svc.descriptor().name.clone(), svc.metrics()))
+            .collect()
+    }
+
     pub fn event_tx(&self) -> &broadcast::Sender<ServiceEvent> {
         &self.event_tx
+    }
+
+    /// Register a gossip handler that can intercept GossipSub messages
+    /// on topics it claims via [`ServiceGossipHandler::handles_topic`].
+    pub fn register_gossip_handler(&mut self, handler: Arc<dyn ServiceGossipHandler>) {
+        self.gossip_handlers.push(handler);
+    }
+
+    /// Find the first handler that claims this topic, if any.
+    pub fn gossip_handler_for(&self, topic: &str) -> Option<&Arc<dyn ServiceGossipHandler>> {
+        self.gossip_handlers.iter().find(|h| h.handles_topic(topic))
     }
 }
 
@@ -295,6 +384,11 @@ pub struct ServiceInfo {
     pub id: ServiceId,
     pub descriptor: crate::descriptor::ServiceDescriptor,
     pub running: bool,
+    pub routes: Vec<crate::service::RouteInfo>,
+    /// Declared configuration fields (empty for services with no settings).
+    pub config_schema: Vec<crate::config::ConfigField>,
+    /// Current live configuration values as a flat JSON object.
+    pub config: serde_json::Value,
 }
 
 /// Per-service middleware: returns 503 when the service is not in the active set.
@@ -334,6 +428,7 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use grid_core::{SectorRequest, SectorResponse};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct StubDispatch;
     impl SectorDispatch for StubDispatch {
@@ -354,6 +449,7 @@ mod tests {
                     version: "1.0.0".into(),
                     required_programs: vec![],
                     owned_programs: vec![],
+                    summary: String::new(),
                 },
             }
         }
@@ -465,5 +561,61 @@ mod tests {
 
         assert!(!reg.active_services().read().unwrap().contains(&id));
         assert!(reg.contexts.is_empty());
+    }
+
+    struct CountingGossipHandler {
+        topic_prefix: String,
+        call_count: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl ServiceGossipHandler for CountingGossipHandler {
+        fn handles_topic(&self, topic: &str) -> bool {
+            topic.starts_with(&self.topic_prefix)
+        }
+
+        async fn on_gossip(&self, _topic: &str, _data: &[u8], _sender: Option<String>) {
+            self.call_count.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn gossip_handler_for_returns_matching_handler() {
+        let mut reg = ServiceRegistry::new();
+        let counter = Arc::new(AtomicUsize::new(0));
+        reg.register_gossip_handler(Arc::new(CountingGossipHandler {
+            topic_prefix: "consensus/".into(),
+            call_count: Arc::clone(&counter),
+        }));
+
+        assert!(reg.gossip_handler_for("consensus/epoch-1").is_some());
+    }
+
+    #[test]
+    fn gossip_handler_for_returns_none_on_unhandled_topic() {
+        let mut reg = ServiceRegistry::new();
+        reg.register_gossip_handler(Arc::new(CountingGossipHandler {
+            topic_prefix: "consensus/".into(),
+            call_count: Arc::new(AtomicUsize::new(0)),
+        }));
+
+        assert!(reg.gossip_handler_for("prog/abc123").is_none());
+    }
+
+    #[tokio::test]
+    async fn gossip_handler_receives_messages() {
+        let mut reg = ServiceRegistry::new();
+        let counter = Arc::new(AtomicUsize::new(0));
+        reg.register_gossip_handler(Arc::new(CountingGossipHandler {
+            topic_prefix: "my-svc/".into(),
+            call_count: Arc::clone(&counter),
+        }));
+
+        let handler = reg.gossip_handler_for("my-svc/topic").unwrap();
+        handler
+            .on_gossip("my-svc/topic", b"payload", Some("peer1".into()))
+            .await;
+
+        assert_eq!(counter.load(Ordering::SeqCst), 1);
     }
 }

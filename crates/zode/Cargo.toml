@@ -15,12 +15,14 @@ grid-programs-zid = { path = "../grid-programs/zid" }
 grid-programs-interlink = { path = "../grid-programs/interlink" }
 grid-services-identity = { path = "../grid-services/identity" }
 grid-services-interlink = { path = "../grid-services/interlink" }
+grid-services-zephyr = { path = "../grid-services/zephyr" }
 grid-proof = { path = "../grid-proof" }
 grid-proof-groth16 = { path = "../grid-proof-groth16" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 tracing = "0.1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 serde_bytes = "0.11"
 ciborium = "0.2"
 

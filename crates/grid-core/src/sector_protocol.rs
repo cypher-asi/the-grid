@@ -1,3 +1,5 @@
+use std::ops::Deref;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{ErrorCode, ProgramId, ProofSystem, SectorId};
@@ -7,6 +9,48 @@ pub const MAX_BATCH_ENTRIES: usize = 64;
 
 /// Maximum total payload bytes in a single batch request (4 MB).
 pub const MAX_BATCH_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
+
+// ---------------------------------------------------------------------------
+// Newtype wrappers for ShapeProof hash fields
+// ---------------------------------------------------------------------------
+
+macro_rules! define_hash_newtype {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(#[serde(with = "serde_bytes")] pub Vec<u8>);
+
+        impl Deref for $name {
+            type Target = [u8];
+            fn deref(&self) -> &[u8] {
+                &self.0
+            }
+        }
+
+        impl AsRef<[u8]> for $name {
+            fn as_ref(&self) -> &[u8] {
+                &self.0
+            }
+        }
+
+        impl From<Vec<u8>> for $name {
+            fn from(v: Vec<u8>) -> Self {
+                Self(v)
+            }
+        }
+    };
+}
+
+define_hash_newtype!(
+    /// `Poseidon(ciphertext)` — 32-byte binding anchor for shape proofs.
+    CiphertextHash
+);
+
+define_hash_newtype!(
+    /// `SHA-256(canonical_cbor(schema))` — 32-byte schema identifier.
+    SchemaHash
+);
 
 // ---------------------------------------------------------------------------
 // Shape proof — binds ZK proof to stored ciphertext
@@ -20,14 +64,12 @@ pub struct ShapeProof {
     pub proof_system: ProofSystem,
     /// `Poseidon(ciphertext)` — 32 bytes. The binding anchor: the Zode
     /// independently hashes the received ciphertext and checks equality.
-    #[serde(with = "serde_bytes")]
-    pub ciphertext_hash: Vec<u8>,
+    pub ciphertext_hash: CiphertextHash,
     /// Groth16 proof bytes (128 bytes on BN254).
     #[serde(with = "serde_bytes")]
     pub proof_bytes: Vec<u8>,
     /// `FieldSchema::schema_hash()` — 32 bytes.
-    #[serde(with = "serde_bytes")]
-    pub schema_hash: Vec<u8>,
+    pub schema_hash: SchemaHash,
     /// Which circuit size bucket was used (1024, 4096, …).
     pub size_bucket: u32,
 }
@@ -44,6 +86,11 @@ pub enum SectorRequest {
     LogLength(SectorLogLengthRequest),
     BatchAppend(SectorBatchAppendRequest),
     BatchLogLength(SectorBatchLogLengthRequest),
+    KvGet(KvGetRequest),
+    KvPut(KvPutRequest),
+    KvDelete(KvDeleteRequest),
+    KvContains(KvContainsRequest),
+    KvPrefixScan(KvPrefixScanRequest),
 }
 
 /// Zode → Client: sector response sent over `/grid/sector/1.0.0`.
@@ -54,6 +101,11 @@ pub enum SectorResponse {
     LogLength(SectorLogLengthResponse),
     BatchAppend(SectorBatchAppendResponse),
     BatchLogLength(SectorBatchLogLengthResponse),
+    KvGet(KvGetResponse),
+    KvPut(KvPutResponse),
+    KvDelete(KvDeleteResponse),
+    KvContains(KvContainsResponse),
+    KvPrefixScan(KvPrefixScanResponse),
 }
 
 // ---------------------------------------------------------------------------
@@ -186,6 +238,103 @@ pub struct SectorBatchLogLengthResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Key-Value (service-local index)
+// ---------------------------------------------------------------------------
+
+/// Get a value by key from the service KV store.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KvGetRequest {
+    pub program_id: ProgramId,
+    #[serde(with = "serde_bytes")]
+    pub key: Vec<u8>,
+}
+
+/// Response to a KV get.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KvGetResponse {
+    #[serde(with = "serde_bytes", skip_serializing_if = "Option::is_none", default)]
+    pub value: Option<Vec<u8>>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub error_code: Option<ErrorCode>,
+}
+
+/// Put a value by key into the service KV store.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KvPutRequest {
+    pub program_id: ProgramId,
+    #[serde(with = "serde_bytes")]
+    pub key: Vec<u8>,
+    #[serde(with = "serde_bytes")]
+    pub value: Vec<u8>,
+}
+
+/// Response to a KV put.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KvPutResponse {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub error_code: Option<ErrorCode>,
+}
+
+/// Delete a key from the service KV store.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KvDeleteRequest {
+    pub program_id: ProgramId,
+    #[serde(with = "serde_bytes")]
+    pub key: Vec<u8>,
+}
+
+/// Response to a KV delete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KvDeleteResponse {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub error_code: Option<ErrorCode>,
+}
+
+/// Check if a key exists in the service KV store.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KvContainsRequest {
+    pub program_id: ProgramId,
+    #[serde(with = "serde_bytes")]
+    pub key: Vec<u8>,
+}
+
+/// Response to a KV contains check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KvContainsResponse {
+    pub exists: bool,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub error_code: Option<ErrorCode>,
+}
+
+/// A key-value pair returned by prefix scan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KvEntry {
+    #[serde(with = "serde_bytes")]
+    pub key: Vec<u8>,
+    #[serde(with = "serde_bytes")]
+    pub value: Vec<u8>,
+}
+
+/// Scan the service KV store for keys matching a prefix.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KvPrefixScanRequest {
+    pub program_id: ProgramId,
+    #[serde(with = "serde_bytes")]
+    pub prefix: Vec<u8>,
+    pub max_entries: u32,
+}
+
+/// Response to a KV prefix scan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KvPrefixScanResponse {
+    pub entries: Vec<KvEntry>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub error_code: Option<ErrorCode>,
+}
+
+// ---------------------------------------------------------------------------
 // Gossip
 // ---------------------------------------------------------------------------
 
@@ -209,9 +358,9 @@ mod tests {
     fn sample_shape_proof() -> ShapeProof {
         ShapeProof {
             proof_system: ProofSystem::Groth16,
-            ciphertext_hash: vec![0xAA; 32],
+            ciphertext_hash: CiphertextHash(vec![0xAA; 32]),
             proof_bytes: vec![0xBB; 128],
-            schema_hash: vec![0xCC; 32],
+            schema_hash: SchemaHash(vec![0xCC; 32]),
             size_bucket: 4096,
         }
     }

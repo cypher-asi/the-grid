@@ -5,9 +5,17 @@ use std::sync::Arc;
 use grid_core::{ProgramId, SectorId};
 use grid_crypto::SectorKey;
 use grid_programs_interlink::interlink::ChannelId;
+use grid_service::ServiceId;
 use zode::ZodeStatus;
 
 pub(crate) const MAX_LOG_ENTRIES: usize = 500;
+
+#[derive(Clone)]
+pub(crate) struct LogEntry {
+    pub line: String,
+    pub level: zode::LogLevel,
+    pub service: Option<String>,
+}
 
 pub(crate) enum PeerEvent {
     Connected(String),
@@ -18,7 +26,7 @@ pub(crate) enum PeerEvent {
 #[derive(Default)]
 pub(crate) struct AppState {
     pub status: Option<ZodeStatus>,
-    pub log_entries: VecDeque<String>,
+    pub log_entries: VecDeque<LogEntry>,
     pub listen_addr: Option<String>,
     pub peer_events: VecDeque<PeerEvent>,
 }
@@ -36,7 +44,7 @@ impl AppState {
 
 pub(crate) struct StateSnapshot {
     pub status: Option<ZodeStatus>,
-    pub log_entries: Vec<String>,
+    pub log_entries: Vec<LogEntry>,
     pub listen_addr: Option<String>,
     pub peer_events: Vec<PeerEvent>,
 }
@@ -87,6 +95,13 @@ impl SettingsSection {
             Self::Info => "Info",
         }
     }
+}
+
+/// Which detail side-panel is currently open (if any).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DetailSelection {
+    Service(ServiceId),
+    Program(ProgramId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,7 +214,9 @@ pub(crate) struct InterlinkState {
     pub sector_id: Option<SectorId>,
     pub prover: Option<Box<grid_proof_groth16::Groth16ShapeProver>>,
     /// Receives the prover once background loading completes.
-    pub prover_rx: Option<tokio::sync::mpsc::Receiver<Box<grid_proof_groth16::Groth16ShapeProver>>>,
+    pub prover_rx: Option<
+        tokio::sync::mpsc::Receiver<Result<Box<grid_proof_groth16::Groth16ShapeProver>, String>>,
+    >,
     /// Earliest log index that has been loaded into `messages`.
     /// When > 0 there is older history available to lazy-load.
     pub earliest_loaded_index: u64,

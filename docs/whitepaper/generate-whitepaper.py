@@ -13,7 +13,7 @@ import tempfile
 import time
 import urllib.request
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 
@@ -208,39 +208,34 @@ sup { font-size: 65%; vertical-align: super; }
 <h2 style="border-top: none; padding-top: 0; margin-top: 0;">Abstract</h2>
 
 <p>
-THE GRID defines a peer-to-peer encrypted storage network in which participating
-nodes&mdash;called <strong>ZODES</strong>&mdash;form a decentralized mesh of program-scoped,
-append-only log stores. All data is encrypted client-side before upload; ZODES store and serve
-only opaque ciphertext, ensuring that node operators never observe plaintext content, authorship,
-or access patterns beyond coarse timing and payload-size metadata. The protocol has no consensus
-layer, no tokens, and no global state.
+Global consensus is required only when multiple actors mutate shared, non-commutative state.
+Traditional blockchains impose global ordering across all state transitions, forcing unrelated
+computation to synchronize and replicate unnecessarily. This architecture introduces systemic
+coordination bottlenecks, state bloat, and artificial throughput ceilings driven by network-wide
+agreement rather than actual conflict density.
 </p>
 
 <p>
-Cryptographic identity is rooted in a 256-bit <em>NeuralKey</em> from which all signing and
-encryption keys are deterministically derived via HKDF-SHA256. Signatures use a post-quantum
-hybrid construction pairing Ed25519 with ML-DSA-65, and key agreement combines X25519 with
-ML-KEM-768, so that an attacker must break both the classical and post-quantum primitives.
-Sector encryption supports two algorithms&mdash;XChaCha20-Poly1305 for general use and a
-ZK-friendly Poseidon sponge over the BN254 scalar field&mdash;chosen per program. In Poseidon
-mode, clients may attach Groth16 <em>shape proofs</em> that let ZODES verify ciphertext
-integrity and schema conformance without seeing any plaintext.
+THE GRID is a distributed verifiable execution environment that separates execution from
+coordination. ZODES form a peer-to-peer mesh where Programs and Services manage IO,
+zero-knowledge Proofs attest to valid state transitions, and storage Sectors persist ordered,
+encrypted state commitments. State is modeled as immutable objects or notes that are consumed
+and recreated, eliminating shared mutable balances and reducing contention to the specific
+assets involved in a transaction.
 </p>
 
 <p>
-Networking is built on libp2p with QUIC as the primary transport.
-Data propagation uses GossipSub topics keyed by program identifier; peer discovery
-relies on Kademlia DHT with periodic random walks. The wire format is deterministic
-CBOR (RFC&nbsp;8949), and all identifiers&mdash;program IDs, sector IDs, content IDs&mdash;are
-derived via SHA-256 hashes of canonical CBOR, ensuring cross-implementation reproducibility.
-Above the storage substrate, a Services layer provides a trait-based framework
-for stateless servers that run on ZODES, use Programs for persistent state via a key-value
-abstraction over sector logs, and expose HTTP endpoints. Services are pluggable, discoverable,
-and support both native (compiled Rust) and sandboxed WASM runtimes via the WebAssembly
-Component Model.
-This document specifies the identity, program, storage, encryption, proof, networking,
-services, and node-behavior layers in sufficient detail for independent, interoperable
-implementations.
+A globally staked validator set is randomly assigned to conflict domains. Consensus is invoked
+only when transactions attempt to consume the same object or nullifier. Domain committees issue
+quorum-signed certificates that finalize state transitions, preventing double-spends without
+requiring network-wide ordering. Independent state evolves in parallel across Sectors, reducing
+coordination complexity from global agreement to domain-scoped validation.
+</p>
+
+<p>
+Higher-level Services compose over Proof-verified, certificate-finalized state, enabling
+scalable verifiable computation without inheriting blockchain-wide replication or fee-market
+constraints.
 </p>
 
 <h2>1 &ensp;Introduction</h2>
@@ -1059,6 +1054,7 @@ GET|POST /services/{service_id}/... -- per-service endpoints
 <tr><td>0.3.0</td><td>March 2026</td><td>Services layer. Stateless servers on ZODES with ProgramStore key-value abstraction, HTTP endpoints, WASM runtime (WIT contract). ServiceDescriptor, ServiceId, ServiceRegistry. Standard services: Identity and Interlink. Service GossipSub topics. Updated ZODE startup/shutdown.</td></tr>
 <tr><td>0.4.0</td><td>March 2026</td><td>Added version history. Versioned output filenames.</td></tr>
 <tr><td>0.5.0</td><td>March 2026</td><td>Reorganized document by conceptual layers: identity (&sect;4) &rarr; programs (&sect;5) &rarr; sectors (&sect;6) &rarr; encryption &amp; signing (&sect;7) &rarr; shape proofs (&sect;8) &rarr; networking (&sect;9) &rarr; wire protocol (&sect;10) &rarr; gossip (&sect;11) &rarr; services (&sect;12) &rarr; ZODE behavior (&sect;13). Merged encryption and signing into unified &sect;7. Merged identifiers into their owning sections. Moved shape proofs before networking. Standard programs now in &sect;5 alongside the program concept. All cross-references updated.</td></tr>
+<tr><td>0.6.0</td><td>March 2026</td><td>Rewrote abstract. Reframed from &ldquo;encrypted storage network&rdquo; to &ldquo;secure peer-to-peer compute network built on zero-knowledge proofs and post-quantum cryptography.&rdquo; Defined the three core primitives (Programs, Sectors, Services) explicitly. Added proofs as the connective layer between stateless services, verifiable execution, and encrypted storage. Removed &ldquo;no consensus, no tokens, no global state&rdquo; framing from abstract.</td></tr>
 </table>
 
 </div>
@@ -1074,7 +1070,7 @@ FOOTER_TEMPLATE = (
     'box-sizing:border-box;">'
     '<div style="width:calc(100% - 124px);margin:0 auto;display:flex;align-items:center;">'
     '<span style="flex:1;text-align:left;">'
-    "v0.x.0 :: 06-2026 :: Draft"
+    f"v{VERSION} :: 06-2026 :: Draft"
     "</span>"
     '<span style="flex:0 0 auto;text-align:center;">'
     "THE GRID"

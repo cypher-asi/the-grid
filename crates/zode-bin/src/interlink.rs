@@ -22,12 +22,14 @@ use crate::components::{
     error_label, failed_icon, field_label, info_grid, kv_row, section, std_button, text_input,
     verified_icon,
 };
-use crate::helpers::{format_timestamp_ms, shorten_zid};
+use crate::helpers::{day_index, format_day_label, format_timestamp_ms, shorten_zid};
 use crate::state::{DisplayMessage, InterlinkState, InterlinkUpdate, SignatureStatus};
 
 fn derive_test_sector_key() -> SectorKey {
     let hk = Hkdf::<Sha256>::new(None, b"interlink-main-channel-v1");
     let mut key_bytes = [0u8; 32];
+    // INVARIANT: HKDF-SHA256 expand to 32 bytes is always within the valid
+    // output length (255 * HashLen = 8160 bytes).
     hk.expand(b"grid:test-channel-key:v1", &mut key_bytes)
         .expect("32-byte expand cannot fail");
     SectorKey::from_bytes(key_bytes)
@@ -59,9 +61,15 @@ impl ZodeApp {
 
         let data_dir = self.settings.data_dir.clone();
         let channel_id = ChannelId::from_str_id(TEST_CHANNEL_ID);
-        let program_id = InterlinkDescriptor::v2()
-            .program_id()
-            .expect("Interlink descriptor is valid");
+        let program_id = match InterlinkDescriptor::v2().program_id() {
+            Ok(pid) => pid,
+            Err(e) => {
+                self.interlink_state = Some(InterlinkState::error_only(&format!(
+                    "Interlink descriptor invalid: {e}"
+                )));
+                return;
+            }
+        };
         let sector_id = channel_id.sector_id();
 
         let (update_tx, update_rx) = tokio::sync::mpsc::channel::<InterlinkUpdate>(16);
@@ -100,10 +108,10 @@ impl ZodeApp {
         }
 
         let (prover_tx, prover_rx) =
-            tokio::sync::mpsc::channel::<Box<Groth16ShapeProver>>(1);
+            tokio::sync::mpsc::channel::<Result<Box<Groth16ShapeProver>, String>>(1);
         std::thread::spawn(move || {
-            let prover = load_or_generate_prover(&data_dir);
-            let _ = prover_tx.blocking_send(prover);
+            let result = load_or_generate_prover(&data_dir);
+            let _ = prover_tx.blocking_send(result);
         });
 
         self.interlink_state = Some(InterlinkState {
@@ -189,7 +197,10 @@ impl ZodeApp {
                             info!(count, total_stored, "interlink catch-up: fetched entries");
                             let _ = refresh_tx.try_send(());
                         } else {
-                            info!(total_stored, "interlink catch-up: up to date with best peer");
+                            info!(
+                                total_stored,
+                                "interlink catch-up: up to date with best peer"
+                            );
                         }
                         if total_stored > 0 {
                             break;
@@ -199,14 +210,25 @@ impl ZodeApp {
                         info!(error = %e, "interlink catch-up deferred, waiting for peers");
                     }
                 }
+                // Wait for either a new peer connection or a periodic retry.
+                // The timer prevents the task from stalling indefinitely when
+                // all initial dials fail and WrongPeerId corrections haven't
+                // triggered PeerConnected events yet.
                 loop {
-                    match event_rx.recv().await {
-                        Ok(zode::LogEvent::PeerConnected(_)) => {
-                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    tokio::select! {
+                        event = event_rx.recv() => {
+                            match event {
+                                Ok(zode::LogEvent::PeerConnected(_)) => {
+                                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                                    break;
+                                }
+                                Err(_) => return,
+                                _ => continue,
+                            }
+                        }
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {
                             break;
                         }
-                        Err(_) => return,
-                        _ => continue,
                     }
                 }
             }
@@ -221,7 +243,9 @@ impl ZodeApp {
             return;
         };
         let storage = Arc::clone(zode.storage());
-        let il = self.interlink_state.as_mut().unwrap();
+        let Some(il) = self.interlink_state.as_mut() else {
+            return;
+        };
         let text = il.compose.trim().to_string();
         if text.is_empty() {
             return;
@@ -358,8 +382,14 @@ fn load_older_messages(
         return (Vec::new(), 0);
     }
     let start = before_index.saturating_sub(HISTORY_PAGE_SIZE as u64);
-    let (msgs, _seen) =
-        read_and_decrypt_range(storage, sector_key, program_id, sector_id, start, before_index);
+    let (msgs, _seen) = read_and_decrypt_range(
+        storage,
+        sector_key,
+        program_id,
+        sector_id,
+        start,
+        before_index,
+    );
     (msgs, start)
 }
 
@@ -384,7 +414,8 @@ fn read_and_decrypt_range(
         if indexed.is_empty() {
             break;
         }
-        let next = indexed.last().unwrap().0 + 1;
+        // INVARIANT: `indexed` is non-empty (checked above).
+        let next = indexed.last().expect("non-empty").0 + 1;
         for (_, ct) in &indexed {
             if let Ok(msg) = decrypt_one(ct, sector_key, program_id, sector_id) {
                 let h = msg.dedup_hash();
@@ -424,7 +455,8 @@ async fn poll_new_entries(
     if indexed.is_empty() {
         return current_len;
     }
-    let new_len = indexed.last().unwrap().0 + 1;
+    // INVARIANT: `indexed` is non-empty (checked above).
+    let new_len = indexed.last().expect("non-empty").0 + 1;
     let entries: Vec<Vec<u8>> = indexed.into_iter().map(|(_, v)| v).collect();
     let upd = decrypt_entries(entries, sector_key, program_id, sector_id);
     if update_tx.send(upd).await.is_err() {
@@ -533,12 +565,27 @@ fn decrypt_one(
         grid_sdk::sector_decrypt_poseidon(ciphertext, sector_key, program_id, sector_id)
             .map_err(|e| format!("Decrypt: {e}"))?;
     let msg = ZMessage::decode_canonical(&plaintext).map_err(|e| format!("Decode: {e}"))?;
-    let sig_status = match msg.verify_signature(|signable, sig_bytes| {
-        zid::verify_did_ed25519(&msg.sender_did, signable, sig_bytes).is_ok()
-    }) {
-        Ok(true) => SignatureStatus::Verified,
-        Ok(false) => SignatureStatus::None,
-        Err(_) => SignatureStatus::Failed,
+    let sig_status = if msg.signature.is_empty() {
+        SignatureStatus::None
+    } else {
+        match msg.verify_signature(|signable, sig_bytes| {
+            match zid::verify_did_ed25519(&msg.sender_did, signable, sig_bytes) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!(
+                        sender = %msg.sender_did,
+                        error = %e,
+                        sig_len = msg.signature.len(),
+                        "signature verification failed"
+                    );
+                    false
+                }
+            }
+        }) {
+            Ok(true) => SignatureStatus::Verified,
+            Ok(false) => SignatureStatus::Failed,
+            Err(_) => SignatureStatus::Failed,
+        }
     };
     Ok(DisplayMessage {
         sender: msg.sender_did,
@@ -578,17 +625,18 @@ fn broadcast_gossip(
 // ---------------------------------------------------------------------------
 
 /// Ensure the Groth16 proving and verifying key files exist on disk.
-fn ensure_proof_keys(data_dir: &str) {
+fn ensure_proof_keys(data_dir: &str) -> Result<(), grid_proof_groth16::Groth16Error> {
     let key_dir = PathBuf::from(data_dir).join("proof_keys");
-    grid_proof_groth16::ensure_keys(&key_dir);
+    grid_proof_groth16::ensure_keys(&key_dir)
 }
 
-fn load_or_generate_prover(data_dir: &str) -> Box<Groth16ShapeProver> {
-    ensure_proof_keys(data_dir);
+fn load_or_generate_prover(data_dir: &str) -> Result<Box<Groth16ShapeProver>, String> {
+    ensure_proof_keys(data_dir).map_err(|e| format!("proof key setup: {e}"))?;
     let key_dir = PathBuf::from(data_dir).join("proof_keys");
-    let prover = Groth16ShapeProver::load(&key_dir).expect("failed to load proving keys");
+    let prover = Groth16ShapeProver::load(&key_dir)
+        .map_err(|e| format!("failed to load proving keys: {e}"))?;
     info!("loaded Groth16 proving keys");
-    Box::new(prover)
+    Ok(Box::new(prover))
 }
 
 fn encode_proof_cbor(proof: &ShapeProof) -> Result<Vec<u8>, String> {
@@ -602,7 +650,11 @@ fn encode_proof_cbor(proof: &ShapeProof) -> Result<Vec<u8>, String> {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn render_interlink(app: &mut ZodeApp, ui: &mut egui::Ui) {
-    if app.interlink_state.is_none() || !app.interlink_state.as_ref().unwrap().initialized {
+    if app
+        .interlink_state
+        .as_ref()
+        .is_none_or(|il| !il.initialized)
+    {
         app.init_interlink();
     }
     render_interlink_header(app, ui);
@@ -612,7 +664,9 @@ pub(crate) fn render_interlink(app: &mut ZodeApp, ui: &mut egui::Ui) {
 }
 
 fn render_interlink_header(app: &ZodeApp, ui: &mut egui::Ui) {
-    let il = app.interlink_state.as_ref().unwrap();
+    let Some(il) = app.interlink_state.as_ref() else {
+        return;
+    };
 
     section(ui, "INTERLINK", |ui| {
         if let (Some(ref sector_key), Some(ref channel_id)) = (&il.sector_key, &il.channel_id) {
@@ -645,12 +699,17 @@ fn render_interlink_header(app: &ZodeApp, ui: &mut egui::Ui) {
 }
 
 fn drain_interlink_updates(app: &mut ZodeApp) {
-    let il = app.interlink_state.as_mut().unwrap();
+    let Some(il) = app.interlink_state.as_mut() else {
+        return;
+    };
 
     if il.prover.is_none() {
         if let Some(ref mut rx) = il.prover_rx {
-            if let Ok(prover) = rx.try_recv() {
-                il.prover = Some(prover);
+            if let Ok(result) = rx.try_recv() {
+                match result {
+                    Ok(prover) => il.prover = Some(prover),
+                    Err(e) => il.error = Some(e),
+                }
                 il.prover_rx = None;
             }
         }
@@ -693,7 +752,9 @@ fn drain_interlink_updates(app: &mut ZodeApp) {
 }
 
 fn render_interlink_messages(app: &mut ZodeApp, ui: &mut egui::Ui) {
-    let il = app.interlink_state.as_mut().unwrap();
+    let Some(il) = app.interlink_state.as_mut() else {
+        return;
+    };
     let should_scroll = il.scroll_to_bottom;
     il.scroll_to_bottom = false;
     let has_more_history = il.earliest_loaded_index > 0;
@@ -702,30 +763,28 @@ fn render_interlink_messages(app: &mut ZodeApp, ui: &mut egui::Ui) {
     let available = ui.available_height() - 40.0;
     let mut load_history = false;
 
-    egui::ScrollArea::vertical()
+    let scroll_output = egui::ScrollArea::vertical()
         .max_height(available.max(100.0))
         .auto_shrink([false, false])
         .stick_to_bottom(true)
         .show(ui, |ui| {
-            let il = app.interlink_state.as_ref().unwrap();
+            let Some(il) = app.interlink_state.as_ref() else {
+                return;
+            };
 
             if history_loading {
                 ui.vertical_centered(|ui| {
                     ui.spinner();
                 });
                 ui.add_space(4.0);
-            } else if has_more_history {
+            } else if !has_more_history && !il.messages.is_empty() {
                 ui.vertical_centered(|ui| {
-                    if ui
-                        .link(
-                            egui::RichText::new("Load earlier messages")
-                                .weak()
-                                .italics(),
-                        )
-                        .clicked()
-                    {
-                        load_history = true;
-                    }
+                    ui.label(
+                        egui::RichText::new("Beginning of conversation")
+                            .weak()
+                            .italics()
+                            .small(),
+                    );
                 });
                 ui.add_space(4.0);
             }
@@ -737,7 +796,15 @@ fn render_interlink_messages(app: &mut ZodeApp, ui: &mut egui::Ui) {
                         .italics(),
                 );
             } else {
+                let mut last_day: Option<u32> = None;
                 for msg in &il.messages {
+                    if msg.timestamp_ms > 0 {
+                        let d = day_index(msg.timestamp_ms);
+                        if last_day != Some(d) {
+                            render_day_separator(ui, &format_day_label(msg.timestamp_ms));
+                            last_day = Some(d);
+                        }
+                    }
                     render_single_message(ui, msg);
                 }
             }
@@ -746,6 +813,10 @@ fn render_interlink_messages(app: &mut ZodeApp, ui: &mut egui::Ui) {
             }
         });
     ui.separator();
+
+    if has_more_history && !history_loading && scroll_output.state.offset.y < 30.0 {
+        load_history = true;
+    }
 
     if load_history {
         do_load_history(app);
@@ -757,7 +828,9 @@ fn do_load_history(app: &mut ZodeApp) {
         Some(ref z) => Arc::clone(z.storage()),
         None => return,
     };
-    let il = app.interlink_state.as_mut().unwrap();
+    let Some(il) = app.interlink_state.as_mut() else {
+        return;
+    };
     let (Some(ref sector_key), Some(ref program_id), Some(ref sector_id)) =
         (&il.sector_key, &il.program_id, &il.sector_id)
     else {
@@ -776,8 +849,7 @@ fn do_load_history(app: &mut ZodeApp) {
     il.history_rx = Some(hist_rx);
 
     std::thread::spawn(move || {
-        let (msgs, new_earliest) =
-            load_older_messages(&storage, &key, &pid, &sid, before);
+        let (msgs, new_earliest) = load_older_messages(&storage, &key, &pid, &sid, before);
         let _ = hist_tx.blocking_send(InterlinkUpdate {
             new_messages: msgs,
             error: None,
@@ -786,13 +858,35 @@ fn do_load_history(app: &mut ZodeApp) {
     });
 }
 
+fn render_day_separator(ui: &mut egui::Ui, label: &str) {
+    ui.add_space(4.0);
+    ui.vertical_centered(|ui| {
+        ui.label(egui::RichText::new(format!("--- {label} ---")).weak().small());
+    });
+    ui.add_space(2.0);
+}
+
 fn render_single_message(ui: &mut egui::Ui, msg: &DisplayMessage) {
     let time = format_timestamp_ms(msg.timestamp_ms);
     let name = shorten_zid(&msg.sender, 6);
+
+    let icon_width = match msg.signature_status {
+        SignatureStatus::Verified | SignatureStatus::Failed => 14.0 + 4.0,
+        SignatureStatus::None => 0.0,
+    };
+
+    let total = ui.available_width();
+    let content_max = (total - icon_width).max(0.0);
+
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(format!("[{time}]")).monospace().weak());
-        ui.label(egui::RichText::new(format!("{name}:")).monospace().strong());
-        ui.label(&msg.content);
+        ui.vertical(|ui| {
+            ui.set_max_width(content_max);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(format!("[{time}]")).monospace().weak());
+                ui.label(egui::RichText::new(format!("{name}:")).monospace().strong());
+                ui.add(egui::Label::new(&msg.content).wrap());
+            });
+        });
 
         ui.with_layout(
             egui::Layout::right_to_left(egui::Align::Center),
@@ -808,7 +902,9 @@ fn render_single_message(ui: &mut egui::Ui, msg: &DisplayMessage) {
 fn render_interlink_compose(app: &mut ZodeApp, ui: &mut egui::Ui) {
     let mut do_send = false;
     ui.horizontal(|ui| {
-        let il = app.interlink_state.as_mut().unwrap();
+        let Some(il) = app.interlink_state.as_mut() else {
+            return;
+        };
         let should_focus = il.focus_compose;
         il.focus_compose = false;
         let resp = ui.add(

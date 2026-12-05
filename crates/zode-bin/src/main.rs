@@ -8,6 +8,7 @@ mod identity;
 mod interlink;
 mod profile;
 mod render;
+mod render_detail;
 mod render_programs;
 mod render_services;
 mod render_storage;
@@ -76,6 +77,7 @@ fn configure_fonts(ctx: &egui::Context) {
 }
 
 fn load_icon() -> egui::IconData {
+    // INVARIANT: icon.png is a compile-time embedded valid PNG asset.
     let src = image::load_from_memory(include_bytes!("../assets/icon.png"))
         .expect("bad icon png")
         .to_rgba8();

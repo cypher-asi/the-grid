@@ -13,6 +13,7 @@ use crate::behaviour::GridBehaviour;
 use crate::error::NetworkError;
 
 const GRID_SECTOR_PROTOCOL: &str = "/grid/sector/1.0.0";
+const GRID_DIRECT_PROTOCOL: &str = "/grid/direct/1.0.0";
 const GRID_KAD_PROTOCOL: &str = "/grid/kad/1.0.0";
 const GRID_IDENTIFY_PROTOCOL: &str = "/grid/id/1.0.0";
 
@@ -30,8 +31,14 @@ pub(crate) fn build_swarm(
     };
 
     let gossipsub_config = gossipsub::ConfigBuilder::default()
-        .heartbeat_interval(Duration::from_secs(10))
-        .validation_mode(gossipsub::ValidationMode::Permissive)
+        .heartbeat_interval(Duration::from_millis(500))
+        .validation_mode(gossipsub::ValidationMode::Strict)
+        .max_transmit_size(2 * 1024 * 1024)
+        .connection_handler_queue_len(25_000)
+        .mesh_n(6)
+        .mesh_n_low(4)
+        .mesh_n_high(12)
+        .gossip_lazy(6)
         .message_id_fn(message_id_fn)
         .build()
         .map_err(|e| NetworkError::Config(format!("{e}")))?;
@@ -70,9 +77,17 @@ fn build_behaviour(
             StreamProtocol::new(GRID_SECTOR_PROTOCOL),
             request_response::ProtocolSupport::Full,
         )],
-        request_response::Config::default(),
+        request_response::Config::default().with_request_timeout(Duration::from_secs(30)),
+    );
+    let direct_rr = request_response::cbor::Behaviour::new(
+        [(
+            StreamProtocol::new(GRID_DIRECT_PROTOCOL),
+            request_response::ProtocolSupport::Full,
+        )],
+        request_response::Config::default().with_request_timeout(Duration::from_secs(30)),
     );
     let peer_id = key.public().to_peer_id();
+    // INVARIANT: GRID_KAD_PROTOCOL is a well-formed static protocol string.
     let mut kad_config = kad::Config::new(
         StreamProtocol::try_from_owned(GRID_KAD_PROTOCOL.to_string()).expect("valid protocol name"),
     );
@@ -83,9 +98,7 @@ fn build_behaviour(
         identify::Config::new(GRID_IDENTIFY_PROTOCOL.to_string(), key.public())
             .with_push_listen_addr_updates(true),
     );
-    let ping = ping::Behaviour::new(
-        ping::Config::new().with_interval(Duration::from_secs(15)),
-    );
+    let ping = ping::Behaviour::new(ping::Config::new().with_interval(Duration::from_secs(15)));
     let connection_limits = connection_limits::Behaviour::new(
         connection_limits::ConnectionLimits::default()
             .with_max_established_incoming(Some(128))
@@ -98,6 +111,7 @@ fn build_behaviour(
         connection_limits,
         gossipsub,
         sector_rr,
+        direct_rr,
         kademlia,
         relay,
         identify,
@@ -113,6 +127,7 @@ pub(crate) fn dial_bootstrap_peers(
     swarm: &mut libp2p::Swarm<GridBehaviour>,
     peers: &[Multiaddr],
     kademlia_enabled: bool,
+    allow_private_addresses: bool,
 ) {
     let local_peer_id = *swarm.local_peer_id();
 
@@ -130,7 +145,7 @@ pub(crate) fn dial_bootstrap_peers(
                 debug!(%peer_addr, "skipping self-dial");
                 continue;
             }
-            if kademlia_enabled && crate::addr::is_globally_routable(&normalized) {
+            if kademlia_enabled && crate::addr::is_dialable(&normalized, allow_private_addresses) {
                 swarm
                     .behaviour_mut()
                     .kademlia

@@ -1,6 +1,7 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -8,16 +9,18 @@ use axum::response::IntoResponse;
 use axum::routing::post;
 use axum::{Json, Router};
 use tower_http::cors::CorsLayer;
+use tower_http::timeout::TimeoutLayer;
 use tracing::info;
 
 use crate::config::RpcConfig;
 use crate::dispatch::{self, JsonRpcRequest};
 use crate::error::RpcError;
-use crate::SectorDispatch;
+use crate::{NodeStatus, SectorDispatch};
 
 #[derive(Clone)]
 struct AppState {
     handler: Arc<dyn SectorDispatch>,
+    node_status: Option<Arc<dyn NodeStatus>>,
     api_key: Option<String>,
     requests_total: Arc<AtomicU64>,
 }
@@ -32,11 +35,13 @@ pub struct RpcServer {
 }
 
 impl RpcServer {
-    /// Start the RPC server with the given config, sector dispatch handler, and
-    /// an optional service router to merge into the HTTP server.
+    /// Start the RPC server with the given config, sector dispatch handler,
+    /// an optional node-status provider, and an optional service router to
+    /// merge into the HTTP server.
     pub async fn start(
         config: &RpcConfig,
         handler: Arc<dyn SectorDispatch>,
+        node_status: Option<Arc<dyn NodeStatus>>,
         service_router: Option<Router>,
     ) -> Result<Self, RpcError> {
         let requests_total = Arc::new(AtomicU64::new(0));
@@ -45,6 +50,7 @@ impl RpcServer {
         let auth_required = config.api_key.is_some();
         let state = AppState {
             handler,
+            node_status,
             api_key: config.api_key.clone(),
             requests_total: Arc::clone(&requests_total),
         };
@@ -59,7 +65,11 @@ impl RpcServer {
 
         let app = app
             .layer(axum::extract::DefaultBodyLimit::max(5 * 1024 * 1024))
-            .layer(CorsLayer::permissive());
+            .layer(CorsLayer::permissive())
+            .layer(TimeoutLayer::with_status_code(
+                StatusCode::GATEWAY_TIMEOUT,
+                Duration::from_secs(30),
+            ));
 
         let listener = tokio::net::TcpListener::bind(config.bind_addr)
             .await
@@ -141,7 +151,7 @@ async fn rpc_handler(
         }
     };
 
-    let response = dispatch::dispatch(&*state.handler, &request);
+    let response = dispatch::dispatch(&*state.handler, state.node_status.as_deref(), &request);
     (StatusCode::OK, Json(response)).into_response()
 }
 

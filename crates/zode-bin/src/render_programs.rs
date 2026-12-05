@@ -6,12 +6,12 @@ use grid_core::ProgramId;
 use crate::app::ZodeApp;
 use crate::components::tokens::{self, colors, font_size, spacing};
 use crate::components::{loading_state, muted_label, section};
-use crate::state::StateSnapshot;
+use crate::state::{DetailSelection, StateSnapshot};
 
 const CARD_WIDTH: f32 = 260.0;
 const CARD_HEIGHT: f32 = 100.0;
 
-pub(crate) fn render_programs(app: &ZodeApp, ui: &mut egui::Ui, state: &StateSnapshot) {
+pub(crate) fn render_programs(app: &mut ZodeApp, ui: &mut egui::Ui, state: &StateSnapshot) {
     let Some(ref status) = state.status else {
         loading_state(ui);
         return;
@@ -35,7 +35,7 @@ pub(crate) fn render_programs(app: &ZodeApp, ui: &mut egui::Ui, state: &StateSna
         .collect();
 
     let registry = zode.service_registry();
-    let services = registry.try_lock().ok().map(|r| r.list_services());
+    let services = registry.try_read().ok().map(|r| r.list_services());
 
     let mut service_program_ids: HashSet<ProgramId> = HashSet::new();
 
@@ -43,17 +43,15 @@ pub(crate) fn render_programs(app: &ZodeApp, ui: &mut egui::Ui, state: &StateSna
         for svc in services {
             let mut entries: Vec<ProgramEntry> = Vec::new();
 
-            for desc in &svc.descriptor.owned_programs {
-                if let Ok(pid) = desc.program_id() {
-                    entries.push(ProgramEntry {
-                        name: desc.name.clone(),
-                        version: Some(desc.version.clone()),
-                        program_id: pid,
-                        relation: ProgramRelation::Owned,
-                        subscribed: subscribed.contains(&pid),
-                    });
-                    service_program_ids.insert(pid);
-                }
+            for op in &svc.descriptor.owned_programs {
+                entries.push(ProgramEntry {
+                    name: op.name.clone(),
+                    version: Some(op.version.clone()),
+                    program_id: op.program_id,
+                    relation: ProgramRelation::Owned,
+                    active: svc.running,
+                });
+                service_program_ids.insert(op.program_id);
             }
 
             for &pid in &svc.descriptor.required_programs {
@@ -66,14 +64,21 @@ pub(crate) fn render_programs(app: &ZodeApp, ui: &mut egui::Ui, state: &StateSna
                     version: None,
                     program_id: pid,
                     relation: ProgramRelation::Required,
-                    subscribed: subscribed.contains(&pid),
+                    active: subscribed.contains(&pid),
                 });
                 service_program_ids.insert(pid);
             }
 
             if !entries.is_empty() {
                 let title = format!("{} v{}", svc.descriptor.name, svc.descriptor.version);
-                render_service_programs(ui, &title, svc.running, &entries);
+                render_service_programs(
+                    ui,
+                    &title,
+                    svc.running,
+                    &entries,
+                    &mut app.detail_selection,
+                    &mut app.detail_closing,
+                );
             }
         }
     }
@@ -91,13 +96,20 @@ pub(crate) fn render_programs(app: &ZodeApp, ui: &mut egui::Ui, state: &StateSna
                 version: None,
                 program_id: pid,
                 relation: ProgramRelation::Default,
-                subscribed: true,
+                active: true,
             }
         })
         .collect();
 
     if !standalone.is_empty() {
-        render_service_programs(ui, "Default Programs", true, &standalone);
+        render_service_programs(
+            ui,
+            "Default Programs",
+            true,
+            &standalone,
+            &mut app.detail_selection,
+            &mut app.detail_closing,
+        );
     }
 
     if subscribed.is_empty() && services.as_ref().is_none_or(|s| s.is_empty()) {
@@ -126,7 +138,7 @@ struct ProgramEntry {
     version: Option<String>,
     program_id: ProgramId,
     relation: ProgramRelation,
-    subscribed: bool,
+    active: bool,
 }
 
 fn render_service_programs(
@@ -134,6 +146,8 @@ fn render_service_programs(
     title: &str,
     service_running: bool,
     entries: &[ProgramEntry],
+    detail_selection: &mut Option<DetailSelection>,
+    detail_closing: &mut bool,
 ) {
     section(ui, title, |ui| {
         if !service_running {
@@ -149,7 +163,7 @@ fn render_service_programs(
         for row in entries.chunks(cols) {
             ui.horizontal(|ui| {
                 for entry in row {
-                    program_card(ui, entry);
+                    program_card(ui, entry, detail_selection, detail_closing);
                     ui.add_space(spacing::MD);
                 }
             });
@@ -158,13 +172,21 @@ fn render_service_programs(
     });
 }
 
-fn program_card(ui: &mut egui::Ui, entry: &ProgramEntry) {
-    let border_color = colors::BORDER;
+fn program_card(
+    ui: &mut egui::Ui,
+    entry: &ProgramEntry,
+    detail_selection: &mut Option<DetailSelection>,
+    detail_closing: &mut bool,
+) {
+    let is_selected = *detail_selection == Some(DetailSelection::Program(entry.program_id));
+    let border_color = if is_selected {
+        egui::Color32::WHITE
+    } else {
+        colors::BORDER
+    };
 
-    let (rect, resp) = ui.allocate_exact_size(
-        egui::vec2(CARD_WIDTH, CARD_HEIGHT),
-        egui::Sense::hover(),
-    );
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(CARD_WIDTH, CARD_HEIGHT), egui::Sense::click());
 
     let painter = ui.painter_at(rect);
 
@@ -184,6 +206,7 @@ fn program_card(ui: &mut egui::Ui, entry: &ProgramEntry) {
             egui::Stroke::NONE,
             egui::StrokeKind::Inside,
         );
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
     let pad = spacing::LG;
@@ -235,12 +258,8 @@ fn program_card(ui: &mut egui::Ui, entry: &ProgramEntry) {
         colors::TEXT_SECONDARY,
     );
 
-    let status_text = if entry.subscribed {
-        "SUBSCRIBED"
-    } else {
-        "INACTIVE"
-    };
-    let status_color = if entry.subscribed {
+    let status_text = if entry.active { "ACTIVE" } else { "INACTIVE" };
+    let status_color = if entry.active {
         colors::CONNECTED
     } else {
         colors::TEXT_MUTED
@@ -252,4 +271,9 @@ fn program_card(ui: &mut egui::Ui, entry: &ProgramEntry) {
         egui::FontId::proportional(font_size::SMALL),
         status_color,
     );
+
+    if resp.clicked() {
+        *detail_selection = Some(DetailSelection::Program(entry.program_id));
+        *detail_closing = false;
+    }
 }

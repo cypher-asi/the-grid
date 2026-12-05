@@ -15,6 +15,7 @@ zode = { path = "../zode" }
 grid-storage = { path = "../grid-storage" }
 grid-programs-zid = { path = "../grid-programs/zid" }
 grid-programs-interlink = { path = "../grid-programs/interlink" }
+grid-programs-zephyr = { path = "../grid-programs/zephyr" }
 grid-net = { path = "../grid-net" }
 grid-crypto = { path = "../grid-crypto" }
 grid-sdk = { path = "../grid-sdk" }
@@ -37,3 +38,6 @@ argon2 = "0.5.3"
 chacha20poly1305 = "0.10.1"
 serde_json = "1.0.149"
 serde = { version = "1.0.228", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"

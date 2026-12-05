@@ -4,7 +4,7 @@ use super::tokens::{self, colors, font_size, spacing};
 
 /// Card-like container with an uppercased title.
 pub(crate) fn section(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
-    let max = ui.max_rect();
+    let max = ui.available_rect_before_wrap();
 
     let prev_clip = ui.clip_rect();
     ui.set_clip_rect(prev_clip.intersect(egui::Rect::from_x_y_ranges(
@@ -34,8 +34,12 @@ pub(crate) fn section(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(
         egui::pos2(max.left() + 1.0, resp.rect.top()),
         egui::pos2(max.right() - 1.0, resp.rect.bottom()),
     );
-    ui.painter()
-        .rect_stroke(border_rect, 0.0, tokens::border_stroke(), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(
+        border_rect,
+        0.0,
+        tokens::border_stroke(),
+        egui::StrokeKind::Inside,
+    );
 
     ui.set_clip_rect(prev_clip);
     ui.add_space(spacing::MD);
@@ -43,7 +47,7 @@ pub(crate) fn section(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(
 
 pub(crate) fn section_heading(ui: &mut egui::Ui, title: &str) {
     ui.label(
-        egui::RichText::new(title)
+        egui::RichText::new(title.to_uppercase())
             .strong()
             .size(font_size::HEADING)
             .color(colors::TEXT_HEADING),
@@ -112,11 +116,7 @@ pub(crate) fn overlay_frame() -> egui::Frame {
 }
 
 /// Standardized 2-column form grid with `[12.0, 8.0]` spacing.
-pub(crate) fn form_grid(
-    ui: &mut egui::Ui,
-    id: &str,
-    add_rows: impl FnOnce(&mut egui::Ui),
-) {
+pub(crate) fn form_grid(ui: &mut egui::Ui, id: &str, add_rows: impl FnOnce(&mut egui::Ui)) {
     egui::Grid::new(id)
         .num_columns(2)
         .spacing([spacing::LG, spacing::MD])
@@ -136,10 +136,7 @@ pub(crate) fn auth_screen_panel(
 ) {
     let panel = ui.max_rect();
     let col_w = 380.0_f32.min(panel.width());
-    let col = egui::Rect::from_center_size(
-        panel.center(),
-        egui::vec2(col_w, panel.height()),
-    );
+    let col = egui::Rect::from_center_size(panel.center(), egui::vec2(col_w, panel.height()));
 
     ui.scope_builder(egui::UiBuilder::new().max_rect(col), |ui| {
         ui.vertical_centered(|ui| {
@@ -179,6 +176,17 @@ pub(crate) fn title_bar_frame() -> egui::Frame {
         .inner_margin(egui::Margin::symmetric(
             spacing::LG as i8,
             spacing::MD as i8,
+        ))
+        .stroke(egui::Stroke::NONE)
+}
+
+/// Standard frame for the bottom status bar (top border only, drawn separately).
+pub(crate) fn status_bar_frame() -> egui::Frame {
+    egui::Frame::default()
+        .fill(colors::PANEL_BG)
+        .inner_margin(egui::Margin::symmetric(
+            spacing::LG as i8,
+            spacing::SM as i8,
         ))
         .stroke(egui::Stroke::NONE)
 }

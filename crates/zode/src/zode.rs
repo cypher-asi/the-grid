@@ -8,10 +8,11 @@ use grid_proof::{NoopVerifier, ProofVerifierRegistry};
 use grid_proof_groth16::Groth16ShapeVerifier;
 use grid_service::ServiceRegistry;
 use grid_storage::{RocksStorage, SectorStore};
+use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, Mutex};
 use tracing::{debug, error, info, warn};
 
-use grid_rpc::{RpcConfig, RpcServer};
+use grid_rpc::{NodeStatus, RpcConfig, RpcServer};
 
 use crate::config::ZodeConfig;
 use crate::error::ZodeError;
@@ -40,6 +41,11 @@ pub struct Zode {
     data_dir: std::path::PathBuf,
     topics: Arc<RwLock<Vec<String>>>,
     connected_peers: Arc<RwLock<Vec<String>>>,
+    /// Zode ID -> IP address for connected peers, updated by the event loop.
+    peer_ips: Arc<RwLock<HashMap<String, String>>>,
+    /// Zode ID -> milliseconds since last packet exchange, snapshotted from
+    /// the network service on each event loop iteration.
+    peer_last_activity: Arc<RwLock<HashMap<String, u64>>>,
     event_tx: broadcast::Sender<LogEvent>,
     shutdown_tx: mpsc::Sender<()>,
     publish_tx: mpsc::Sender<(String, Vec<u8>)>,
@@ -47,7 +53,58 @@ pub struct Zode {
     event_loop_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
     rpc_server: Mutex<Option<RpcServer>>,
     rpc_config: RpcConfig,
-    service_registry: Mutex<ServiceRegistry>,
+    service_registry: Arc<tokio::sync::RwLock<ServiceRegistry>>,
+}
+
+/// Lightweight provider for `NodeStatus` that captures the shared `Arc`
+/// fields available before the Zode is fully constructed, allowing the
+/// RPC server to serve `node.status` without holding a reference to `Zode`.
+struct NodeStatusProvider {
+    zode_id: ZodeId,
+    metrics: Arc<ZodeMetrics>,
+    storage: Arc<RocksStorage>,
+    connected_peers: Arc<RwLock<Vec<String>>>,
+    peer_ips: Arc<RwLock<HashMap<String, String>>>,
+    peer_last_activity: Arc<RwLock<HashMap<String, u64>>>,
+    topics: Arc<RwLock<Vec<String>>>,
+    rpc_config: RpcConfig,
+}
+
+impl NodeStatus for NodeStatusProvider {
+    fn status(&self) -> Value {
+        let mut metrics = self.metrics.snapshot();
+        if let Ok(stats) = self.storage.sector_stats() {
+            metrics.sectors_stored_total = stats.entry_count;
+            metrics.db_size_bytes = stats.sector_size_bytes;
+        }
+        let connected_peers = self
+            .connected_peers
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let peer_count = connected_peers.len() as u64;
+        let peer_ips = self.peer_ips.read().map(|g| g.clone()).unwrap_or_default();
+        let topics = self.topics.read().map(|t| t.clone()).unwrap_or_default();
+        let peer_last_activity = self
+            .peer_last_activity
+            .read()
+            .map(|m| m.clone())
+            .unwrap_or_default();
+
+        let status = ZodeStatus {
+            zode_id: format_zode_id(&self.zode_id),
+            peer_count,
+            connected_peers,
+            topics,
+            metrics,
+            rpc_enabled: true,
+            rpc_addr: None,
+            rpc_auth_required: self.rpc_config.api_key.is_some(),
+            peer_ips,
+            peer_last_activity,
+        };
+        serde_json::to_value(status).unwrap_or_default()
+    }
 }
 
 impl Zode {
@@ -80,18 +137,27 @@ impl Zode {
         let data_dir = config.storage.path.clone();
 
         let vk_dir = data_dir.join("proof_keys");
-        grid_proof_groth16::ensure_keys(&vk_dir);
-
-        let storage =
-            Arc::new(RocksStorage::open(config.storage.clone()).map_err(ZodeError::Storage)?);
+        let storage_config = config.storage.clone();
+        let vk_dir_clone = vk_dir.clone();
+        let (keys_result, storage_result) = tokio::task::spawn_blocking(move || {
+            let keys = grid_proof_groth16::ensure_keys(&vk_dir_clone);
+            let storage = RocksStorage::open(storage_config);
+            (keys, storage)
+        })
+        .await
+        .map_err(|e| ZodeError::Other(format!("blocking init task panicked: {e}")))?;
+        keys_result?;
+        let storage = Arc::new(storage_result.map_err(ZodeError::Storage)?);
         info!(path = ?config.storage.path, "storage opened");
 
         let (event_tx, _) = broadcast::channel(256);
         let (shutdown_tx, shutdown_rx) = mpsc::channel(1);
-        let (publish_tx, publish_rx) = mpsc::channel(64);
+        let (publish_tx, publish_rx) = mpsc::channel(65_536);
         let (sector_request_tx, sector_request_rx) = mpsc::channel(16);
         let metrics = Arc::new(ZodeMetrics::default());
         let connected_peers: Arc<RwLock<Vec<String>>> = Arc::default();
+        let peer_ips: Arc<RwLock<HashMap<String, String>>> = Arc::default();
+        let peer_last_activity: Arc<RwLock<HashMap<String, u64>>> = Arc::default();
 
         let mut proof_registry = ProofVerifierRegistry::new();
         proof_registry.register(ProofSystem::None, Arc::new(NoopVerifier));
@@ -114,6 +180,7 @@ impl Zode {
             program_proof_config.insert(pid, ProofSystem::Groth16);
         }
 
+        let proof_registry_shared = Arc::clone(&proof_registry);
         let sector_handler = Arc::new(SectorRequestHandler::new(
             Arc::clone(&storage),
             effective,
@@ -124,11 +191,36 @@ impl Zode {
             program_proof_config,
         ));
 
+        let (topic_tx, topic_rx) = mpsc::channel(512);
+        let (direct_tx, direct_rx) = mpsc::channel(64);
+
+        let node_identity = {
+            let kp = network.keypair().clone();
+            let zid = format_zode_id(&zode_id);
+            let pub_key = kp
+                .public()
+                .try_into_ed25519()
+                .expect("keypair is ed25519")
+                .to_bytes()
+                .to_vec();
+            Arc::new(grid_service::NodeIdentity::new(
+                zid,
+                pub_key,
+                Arc::new(move |data: &[u8]| kp.sign(data).unwrap_or_default()),
+            ))
+        };
+
         let mut service_registry = ServiceRegistry::new();
-        Self::register_default_services(&mut service_registry);
+        service_registry.set_channels(publish_tx.clone(), topic_tx, direct_tx);
+        service_registry.set_identity(node_identity);
+        service_registry.set_proof_registry(proof_registry_shared);
+        Self::register_default_services(&mut service_registry, &config.service_configs);
         let service_programs = service_registry.required_programs();
         if !service_programs.is_empty() {
-            info!(count = service_programs.len(), "service-required programs added");
+            info!(
+                count = service_programs.len(),
+                "service-required programs added"
+            );
         }
 
         if let Err(e) = service_registry
@@ -140,10 +232,24 @@ impl Zode {
 
         let service_router = service_registry.merged_router();
 
+        let topics = Arc::new(RwLock::new(topic_strings));
+
+        let node_status: Arc<dyn NodeStatus> = Arc::new(NodeStatusProvider {
+            zode_id,
+            metrics: Arc::clone(&metrics),
+            storage: Arc::clone(&storage),
+            connected_peers: Arc::clone(&connected_peers),
+            peer_ips: Arc::clone(&peer_ips),
+            peer_last_activity: Arc::clone(&peer_last_activity),
+            topics: Arc::clone(&topics),
+            rpc_config: config.rpc.clone(),
+        });
+
         let rpc_server = if config.rpc.enabled {
             match RpcServer::start(
                 &config.rpc,
                 Arc::clone(&sector_handler) as _,
+                Some(node_status),
                 Some(service_router),
             )
             .await
@@ -164,14 +270,21 @@ impl Zode {
         };
 
         let network = Arc::new(Mutex::new(network));
+        let service_registry_arc = Arc::new(tokio::sync::RwLock::new(service_registry));
         let event_loop_handle = Self::spawn_event_loop(
             sector_handler,
+            Arc::clone(&service_registry_arc),
             Arc::clone(&network),
             event_tx.clone(),
             Arc::clone(&metrics),
             Arc::clone(&connected_peers),
+            Arc::clone(&peer_ips),
+            Arc::clone(&peer_last_activity),
+            Arc::clone(&topics),
             shutdown_rx,
             publish_rx,
+            topic_rx,
+            direct_rx,
             sector_request_rx,
         );
 
@@ -182,8 +295,10 @@ impl Zode {
             zode_id,
             keypair_protobuf,
             data_dir,
-            topics: Arc::new(RwLock::new(topic_strings)),
+            topics,
             connected_peers,
+            peer_ips,
+            peer_last_activity,
             event_tx,
             shutdown_tx,
             publish_tx,
@@ -191,11 +306,14 @@ impl Zode {
             event_loop_handle: Mutex::new(Some(event_loop_handle)),
             rpc_server: Mutex::new(rpc_server),
             rpc_config: config.rpc.clone(),
-            service_registry: Mutex::new(service_registry),
+            service_registry: service_registry_arc,
         })
     }
 
-    fn register_default_services(registry: &mut ServiceRegistry) {
+    fn register_default_services(
+        registry: &mut ServiceRegistry,
+        service_configs: &HashMap<String, Value>,
+    ) {
         match grid_services_identity::IdentityService::new() {
             Ok(svc) => {
                 if let Err(e) = registry.register(Arc::new(svc)) {
@@ -212,6 +330,28 @@ impl Zode {
                 }
             }
             Err(e) => warn!(error = %e, "failed to create interlink service"),
+        }
+
+        let zephyr_config = match service_configs.get("ZEPHYR") {
+            Some(val) => {
+                match serde_json::from_value::<grid_services_zephyr::ZephyrConfig>(val.clone()) {
+                    Ok(cfg) => cfg,
+                    Err(e) => {
+                        warn!(error = %e, "invalid ZEPHYR config, using defaults");
+                        grid_services_zephyr::ZephyrConfig::default()
+                    }
+                }
+            }
+            None => grid_services_zephyr::ZephyrConfig::default(),
+        };
+
+        match grid_services_zephyr::ZephyrService::new(zephyr_config) {
+            Ok(svc) => {
+                if let Err(e) = registry.register(Arc::new(svc)) {
+                    warn!(error = %e, "failed to register zephyr service");
+                }
+            }
+            Err(e) => warn!(error = %e, "failed to create zephyr service"),
         }
     }
 
@@ -248,23 +388,35 @@ impl Zode {
     #[allow(clippy::too_many_arguments)]
     fn spawn_event_loop<S: SectorStore + Send + Sync + 'static>(
         sector_handler: Arc<SectorRequestHandler<S>>,
+        service_registry: Arc<tokio::sync::RwLock<ServiceRegistry>>,
         network: Arc<Mutex<NetworkService>>,
         event_tx: broadcast::Sender<LogEvent>,
         metrics: Arc<ZodeMetrics>,
         connected_peers: Arc<RwLock<Vec<String>>>,
+        peer_ips: Arc<RwLock<HashMap<String, String>>>,
+        peer_last_activity: Arc<RwLock<HashMap<String, u64>>>,
+        topics: Arc<RwLock<Vec<String>>>,
         shutdown_rx: mpsc::Receiver<()>,
         publish_rx: mpsc::Receiver<(String, Vec<u8>)>,
+        topic_rx: mpsc::Receiver<grid_service::TopicCommand>,
+        direct_rx: mpsc::Receiver<(String, String, Vec<u8>)>,
         sector_request_rx: mpsc::Receiver<SectorRequestSubmission>,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             Self::event_loop(
                 sector_handler,
+                service_registry,
                 network,
                 event_tx,
                 metrics,
                 connected_peers,
+                peer_ips,
+                peer_last_activity,
+                topics,
                 shutdown_rx,
                 publish_rx,
+                topic_rx,
+                direct_rx,
                 sector_request_rx,
             )
             .await;
@@ -278,7 +430,11 @@ impl Zode {
                 self.metrics.set_rpc_requests(rpc.requests_total());
             }
         }
-        let metrics = self.metrics.snapshot();
+        let mut metrics = self.metrics.snapshot();
+        if let Ok(stats) = self.storage.sector_stats() {
+            metrics.sectors_stored_total = stats.entry_count;
+            metrics.db_size_bytes = stats.sector_size_bytes;
+        }
         let connected_peers = self
             .connected_peers
             .read()
@@ -300,23 +456,14 @@ impl Zode {
             )
         };
 
-        let peer_ips = if let Ok(net) = self.network.try_lock() {
-            net.connected_peers_with_addrs()
-                .into_iter()
-                .filter_map(|(peer_id, addrs)| {
-                    let zid = format_zode_id(&peer_id);
-                    let ip = addrs.iter().find_map(grid_net::addr::extract_ip)?;
-                    Some((zid, ip))
-                })
-                .collect()
-        } else {
-            HashMap::new()
-        };
+        let peer_ips = self.peer_ips.read().map(|g| g.clone()).unwrap_or_default();
 
-        let topics = self
-            .topics
+        let topics = self.topics.read().map(|t| t.clone()).unwrap_or_default();
+
+        let peer_last_activity = self
+            .peer_last_activity
             .read()
-            .map(|t| t.clone())
+            .map(|m| m.clone())
             .unwrap_or_default();
 
         ZodeStatus {
@@ -329,6 +476,7 @@ impl Zode {
             rpc_addr,
             rpc_auth_required,
             peer_ips,
+            peer_last_activity,
         }
     }
 
@@ -368,10 +516,7 @@ impl Zode {
 
     /// Snapshot of currently subscribed topic strings (e.g. `"prog/{hex}"`).
     pub fn topics(&self) -> Vec<String> {
-        self.topics
-            .read()
-            .map(|t| t.clone())
-            .unwrap_or_default()
+        self.topics.read().map(|t| t.clone()).unwrap_or_default()
     }
 
     /// Queue a GossipSub publish.  The event loop will send it on the
@@ -390,15 +535,17 @@ impl Zode {
         peer_id: &str,
         request: grid_core::SectorRequest,
     ) -> Result<grid_core::SectorResponse, String> {
-        let peer = grid_net::parse_zode_id(peer_id)
-            .map_err(|e| format!("invalid peer ID: {e}"))?;
+        let peer = grid_net::parse_zode_id(peer_id).map_err(|e| format!("invalid peer ID: {e}"))?;
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.sector_request_tx
             .send((peer, request, tx))
             .await
             .map_err(|_| "sector request channel closed".to_string())?;
-        rx.await
-            .map_err(|_| "sector response channel dropped".to_string())?
+        match tokio::time::timeout(std::time::Duration::from_secs(30), rx).await {
+            Ok(Ok(resp)) => resp,
+            Ok(Err(_)) => Err("sector response channel dropped".to_string()),
+            Err(_) => Err("sector request timed out after 30s".to_string()),
+        }
     }
 
     /// Access the network service (for advanced operations).
@@ -412,7 +559,7 @@ impl Zode {
         &self,
         id: &grid_service::ServiceId,
     ) -> Result<(), crate::error::ZodeError> {
-        let mut registry = self.service_registry.lock().await;
+        let mut registry = self.service_registry.write().await;
         registry
             .stop_service(id)
             .await
@@ -431,7 +578,7 @@ impl Zode {
         &self,
         id: &grid_service::ServiceId,
     ) -> Result<(), crate::error::ZodeError> {
-        let mut registry = self.service_registry.lock().await;
+        let mut registry = self.service_registry.write().await;
         registry
             .start_service(id)
             .await
@@ -485,14 +632,14 @@ impl Zode {
     }
 
     /// Access the service registry.
-    pub fn service_registry(&self) -> &Mutex<ServiceRegistry> {
+    pub fn service_registry(&self) -> &Arc<tokio::sync::RwLock<ServiceRegistry>> {
         &self.service_registry
     }
 
     /// Gracefully shut down the Zode and wait for the event loop to exit.
     pub async fn shutdown(&self) {
         let _ = self.event_tx.send(LogEvent::ShuttingDown);
-        if let Err(e) = self.service_registry.lock().await.stop_all().await {
+        if let Err(e) = self.service_registry.write().await.stop_all().await {
             warn!(error = %e, "error stopping services");
         }
         if let Some(rpc) = self.rpc_server.lock().await.take() {
@@ -511,14 +658,20 @@ impl Zode {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn event_loop<S: SectorStore>(
+    async fn event_loop<S: SectorStore + Send + Sync + 'static>(
         sector_handler: Arc<SectorRequestHandler<S>>,
+        service_registry: Arc<tokio::sync::RwLock<ServiceRegistry>>,
         network: Arc<Mutex<NetworkService>>,
         event_tx: broadcast::Sender<LogEvent>,
         metrics: Arc<ZodeMetrics>,
         connected_peers: Arc<RwLock<Vec<String>>>,
+        peer_ips: Arc<RwLock<HashMap<String, String>>>,
+        peer_last_activity: Arc<RwLock<HashMap<String, u64>>>,
+        topics: Arc<RwLock<Vec<String>>>,
         mut shutdown_rx: mpsc::Receiver<()>,
         mut publish_rx: mpsc::Receiver<(String, Vec<u8>)>,
+        mut topic_rx: mpsc::Receiver<grid_service::TopicCommand>,
+        mut direct_rx: mpsc::Receiver<(String, String, Vec<u8>)>,
         mut sector_request_rx: mpsc::Receiver<SectorRequestSubmission>,
     ) {
         let mut pending_sector_requests: HashMap<
@@ -526,11 +679,60 @@ impl Zode {
             tokio::sync::oneshot::Sender<Result<grid_core::SectorResponse, String>>,
         > = HashMap::new();
 
+        // Drain any topic commands enqueued during service startup (e.g. Zephyr
+        // zone subscriptions) so they are processed before the first publish.
+        {
+            let mut net = network.lock().await;
+            while let Ok(cmd) = topic_rx.try_recv() {
+                match cmd {
+                    grid_service::TopicCommand::Subscribe(topic) => {
+                        if let Err(e) = net.subscribe(&topic) {
+                            warn!(error = %e, %topic, "dynamic subscribe failed (drain)");
+                        } else {
+                            info!(%topic, "dynamic subscribe (drain)");
+                            if let Ok(mut t) = topics.write() {
+                                if !t.contains(&topic) {
+                                    t.push(topic);
+                                }
+                            }
+                        }
+                    }
+                    grid_service::TopicCommand::Unsubscribe(topic) => {
+                        if let Err(e) = net.unsubscribe(&topic) {
+                            warn!(error = %e, %topic, "dynamic unsubscribe failed (drain)");
+                        } else {
+                            info!(%topic, "dynamic unsubscribe (drain)");
+                            if let Ok(mut t) = topics.write() {
+                                t.retain(|s| s != &topic);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut peer_snapshot_interval =
+            tokio::time::interval(std::time::Duration::from_secs(2));
+        peer_snapshot_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
         loop {
             let event = {
                 let mut net = network.lock().await;
+
+                // Eagerly flush outbound consensus messages before polling for
+                // new network events.  Without this, proposals/votes sit in the
+                // channel while the select randomly picks net.next_event() to
+                // process incoming spend gossip, delaying publication by many
+                // event-loop iterations.
+                while let Ok((t, d)) = publish_rx.try_recv() {
+                    if let Err(e) = net.publish(&t, d) {
+                        warn!(error = %e, "gossip publish failed (eager flush)");
+                    }
+                }
+
                 tokio::select! {
-                    event = net.next_event() => event,
+                    biased;
+
                     _ = shutdown_rx.recv() => {
                         info!("event loop shutting down");
                         return;
@@ -539,11 +741,79 @@ impl Zode {
                         if let Err(e) = net.publish(&topic, data) {
                             warn!(error = %e, "gossip publish failed");
                         }
+                        while let Ok((t, d)) = publish_rx.try_recv() {
+                            if let Err(e) = net.publish(&t, d) {
+                                warn!(error = %e, "gossip publish failed");
+                            }
+                        }
                         continue;
                     }
+                    _ = peer_snapshot_interval.tick() => {
+                        let fresh: HashMap<String, String> = net
+                            .connected_peers_with_addrs()
+                            .into_iter()
+                            .filter_map(|(pid, addrs)| {
+                                let zid = format_zode_id(&pid);
+                                let ip = addrs.iter().find_map(grid_net::addr::extract_ip)?;
+                                Some((zid, ip))
+                            })
+                            .collect();
+                        if let Ok(mut map) = peer_ips.write() {
+                            *map = fresh;
+                        }
+                        let activity: HashMap<String, u64> = net
+                            .peer_last_activity_millis()
+                            .into_iter()
+                            .map(|(pid, ms)| (format_zode_id(&pid), ms))
+                            .collect();
+                        if let Ok(mut map) = peer_last_activity.write() {
+                            *map = activity;
+                        }
+                        continue;
+                    }
+                    event = net.next_event() => event,
                     Some((peer, request, response_tx)) = sector_request_rx.recv() => {
                         let request_id = net.send_sector_request(&peer, request);
                         pending_sector_requests.insert(request_id, response_tx);
+                        continue;
+                    }
+                    Some(cmd) = topic_rx.recv() => {
+                        match cmd {
+                            grid_service::TopicCommand::Subscribe(topic) => {
+                                if let Err(e) = net.subscribe(&topic) {
+                                    warn!(error = %e, %topic, "dynamic subscribe failed");
+                                } else {
+                                    info!(%topic, "dynamic subscribe");
+                                    if let Ok(mut t) = topics.write() {
+                                        if !t.contains(&topic) {
+                                            t.push(topic);
+                                        }
+                                    }
+                                }
+                            }
+                            grid_service::TopicCommand::Unsubscribe(topic) => {
+                                if let Err(e) = net.unsubscribe(&topic) {
+                                    warn!(error = %e, %topic, "dynamic unsubscribe failed");
+                                } else {
+                                    info!(%topic, "dynamic unsubscribe");
+                                    if let Ok(mut t) = topics.write() {
+                                        t.retain(|s| s != &topic);
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    Some((target, topic, payload)) = direct_rx.recv() => {
+                        match grid_net::parse_zode_id(&target) {
+                            Ok(peer_id) => {
+                                let msg = grid_core::DirectMessage { topic, payload };
+                                net.send_direct(&peer_id, msg);
+                            }
+                            Err(e) => {
+                                warn!(error = %e, %target, "invalid peer id for direct message");
+                            }
+                        }
                         continue;
                     }
                 }
@@ -577,21 +847,26 @@ impl Zode {
                 other => other,
             };
 
-            Self::dispatch_event(
-                event,
-                &sector_handler,
-                &network,
-                &event_tx,
-                &metrics,
-                &connected_peers,
-            )
-            .await;
+            {
+                let registry = service_registry.read().await;
+                Self::dispatch_event(
+                    event,
+                    &sector_handler,
+                    &registry,
+                    &network,
+                    &event_tx,
+                    &metrics,
+                    &connected_peers,
+                )
+                .await;
+            }
         }
     }
 
-    async fn dispatch_event<S: SectorStore>(
+    async fn dispatch_event<S: SectorStore + Send + Sync + 'static>(
         event: NetworkEvent,
-        sector_handler: &SectorRequestHandler<S>,
+        sector_handler: &Arc<SectorRequestHandler<S>>,
+        service_registry: &ServiceRegistry,
         network: &Arc<Mutex<NetworkService>>,
         event_tx: &broadcast::Sender<LogEvent>,
         metrics: &Arc<ZodeMetrics>,
@@ -633,11 +908,13 @@ impl Zode {
                 let sender = source.map(|id| format_zode_id(&id));
                 crate::gossip::handle_gossip_message(
                     sector_handler,
+                    service_registry,
                     event_tx,
                     &topic,
                     &data,
                     sender,
-                );
+                )
+                .await;
             }
             NetworkEvent::PeerDiscovered {
                 zode_id, addresses, ..
@@ -671,8 +948,28 @@ impl Zode {
             NetworkEvent::KademliaBootstrapped => {
                 let _ = event_tx.send(LogEvent::KademliaReady);
             }
+            NetworkEvent::IncomingDirectMessage {
+                peer,
+                message,
+                channel,
+            } => {
+                let sender = Some(format_zode_id(&peer));
+                if let Some(handler) = service_registry.gossip_handler_for(&message.topic) {
+                    handler
+                        .on_gossip(&message.topic, &message.payload, sender)
+                        .await;
+                }
+                let mut net = network.lock().await;
+                if let Err(e) =
+                    net.send_direct_ack(channel, grid_core::DirectMessageAck { ok: true })
+                {
+                    warn!(error = %e, "failed to send direct message ack");
+                }
+            }
             NetworkEvent::SectorRequestResult { .. }
-            | NetworkEvent::SectorOutboundFailure { .. } => {}
+            | NetworkEvent::SectorOutboundFailure { .. }
+            | NetworkEvent::DirectMessageResult { .. }
+            | NetworkEvent::DirectMessageFailure { .. } => {}
         }
     }
 
@@ -708,8 +1005,8 @@ impl Zode {
         let _ = event_tx.send(LogEvent::PeerDisconnected(peer_str));
     }
 
-    async fn handle_incoming_sector<S: SectorStore>(
-        sector_handler: &SectorRequestHandler<S>,
+    async fn handle_incoming_sector<S: SectorStore + Send + Sync + 'static>(
+        sector_handler: &Arc<SectorRequestHandler<S>>,
         network: &Arc<Mutex<NetworkService>>,
         event_tx: &broadcast::Sender<LogEvent>,
         peer: ZodeId,
@@ -717,11 +1014,23 @@ impl Zode {
         channel: grid_net::ResponseChannel<grid_core::SectorResponse>,
     ) {
         debug!(%peer, "incoming sector request");
-        let response = sector_handler.handle_sector_request(&request);
-        emit_sector_log(event_tx, &request, &response);
-        let mut net = network.lock().await;
-        if let Err(e) = net.send_sector_response(channel, response) {
-            error!(error = %e, "failed to send sector response");
+        let handler = Arc::clone(sector_handler);
+        let result = tokio::task::spawn_blocking(move || {
+            let response = handler.handle_sector_request(&request);
+            (request, response)
+        })
+        .await;
+        match result {
+            Ok((req, response)) => {
+                emit_sector_log(event_tx, &req, &response);
+                let mut net = network.lock().await;
+                if let Err(e) = net.send_sector_response(channel, response) {
+                    error!(error = %e, "failed to send sector response");
+                }
+            }
+            Err(e) => {
+                error!(error = %e, "sector request handler panicked");
+            }
         }
     }
 }

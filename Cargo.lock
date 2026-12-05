@@ -966,6 +966,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "blake3"
+version = "1.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2468ef7d57b3fb7e16b576e8377cdbde2320c60e1491e961d11da40fc4f02a2d"
+dependencies = [
+ "arrayref",
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq",
+ "cpufeatures",
+]
+
+[[package]]
 name = "block"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1367,6 +1381,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2f421161cb492475f1661ddc9815a745a1c894592070661180fdec3d4872e9c3"
 
 [[package]]
+name = "constant_time_eq"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
+
+[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1631,6 +1651,20 @@ dependencies = [
  "darling_core",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "dashmap"
+version = "6.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5041cc499144891f3790297212f32a74fb938e5136a14943f338ef9e0ae276cf"
+dependencies = [
+ "cfg-if",
+ "crossbeam-utils",
+ "hashbrown 0.14.5",
+ "lock_api",
+ "once_cell",
+ "parking_lot_core",
 ]
 
 [[package]]
@@ -2674,6 +2708,7 @@ dependencies = [
  "serde",
  "serde_bytes",
  "sha2",
+ "thiserror 2.0.18",
  "zeroize",
  "zid",
 ]
@@ -2700,6 +2735,15 @@ dependencies = [
  "serde",
  "serde_bytes",
  "sha2",
+]
+
+[[package]]
+name = "grid-programs-zephyr"
+version = "0.2.0"
+dependencies = [
+ "grid-core",
+ "serde",
+ "serde_bytes",
 ]
 
 [[package]]
@@ -2755,6 +2799,7 @@ dependencies = [
  "clap",
  "futures",
  "libp2p",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber 0.3.22",
@@ -2768,6 +2813,7 @@ dependencies = [
  "grid-core",
  "serde",
  "serde_json",
+ "thiserror 2.0.18",
  "tokio",
  "tower-http",
  "tracing",
@@ -2799,6 +2845,7 @@ dependencies = [
  "axum",
  "base64",
  "grid-core",
+ "grid-proof",
  "grid-rpc",
  "hex",
  "hmac",
@@ -2837,6 +2884,41 @@ dependencies = [
  "grid-service",
  "serde",
  "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "grid-services-zephyr"
+version = "0.2.0"
+dependencies = [
+ "ark-bn254",
+ "ark-crypto-primitives",
+ "ark-ff",
+ "ark-groth16",
+ "ark-r1cs-std",
+ "ark-relations",
+ "ark-serialize",
+ "ark-snark",
+ "ark-std",
+ "async-trait",
+ "axum",
+ "dashmap",
+ "ed25519-dalek",
+ "grid-core",
+ "grid-crypto",
+ "grid-programs-zephyr",
+ "grid-service",
+ "hex",
+ "indexmap",
+ "parking_lot",
+ "rand 0.8.5",
+ "rand_chacha 0.3.1",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
  "tracing",
 ]
 
@@ -6670,7 +6752,9 @@ dependencies = [
  "bitflags 2.11.0",
  "bytes",
  "http",
+ "http-body",
  "pin-project-lite",
+ "tokio",
  "tower-layer",
  "tower-service",
 ]
@@ -8454,6 +8538,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "zephyr-orchestrator-bin"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "eframe",
+ "egui-phosphor",
+ "egui_extras",
+ "grid-core",
+ "grid-crypto",
+ "grid-net",
+ "grid-programs-zephyr",
+ "grid-service",
+ "grid-services-zephyr",
+ "grid-storage",
+ "hex",
+ "image",
+ "rand 0.8.5",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber 0.3.22",
+ "zode",
+]
+
+[[package]]
 name = "zerocopy"
 version = "0.8.40"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8552,6 +8664,7 @@ name = "zid"
 version = "0.2.0"
 dependencies = [
  "bitflags 2.11.0",
+ "blake3",
  "bs58",
  "ed25519-dalek",
  "hex",
@@ -8591,9 +8704,11 @@ dependencies = [
  "grid-service",
  "grid-services-identity",
  "grid-services-interlink",
+ "grid-services-zephyr",
  "grid-storage",
  "serde",
  "serde_bytes",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -8616,6 +8731,7 @@ dependencies = [
  "grid-crypto",
  "grid-net",
  "grid-programs-interlink",
+ "grid-programs-zephyr",
  "grid-programs-zid",
  "grid-proof-groth16",
  "grid-sdk",
@@ -8628,6 +8744,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber 0.3.22",

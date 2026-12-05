@@ -1,7 +1,7 @@
 use grid_core::{ProgramId, SectorId};
 
 use crate::error::StorageError;
-use crate::rocks::{RocksStorage, CF_PROOFS, CF_SECTORS};
+use crate::rocks::{RocksStorage, CF_PROOFS, CF_SECTORS, CF_SERVICE_KV};
 use crate::sector_traits::{SectorStorageStats, SectorStore};
 
 const PID_LEN: usize = 32;
@@ -118,6 +118,54 @@ impl SectorStore for RocksStorage {
         let key = build_entry_key(program_id, sector_id, index);
         Ok(self.db().get_cf(cf, &key)?)
     }
+
+    fn kv_get(&self, program_id: &ProgramId, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
+        let cf = self.cf_handle(CF_SERVICE_KV)?;
+        let db_key = build_kv_key(program_id, key);
+        Ok(self.db().get_cf(cf, &db_key)?)
+    }
+
+    fn kv_put(&self, program_id: &ProgramId, key: &[u8], value: &[u8]) -> Result<(), StorageError> {
+        let cf = self.cf_handle(CF_SERVICE_KV)?;
+        let db_key = build_kv_key(program_id, key);
+        self.db().put_cf(cf, &db_key, value)?;
+        Ok(())
+    }
+
+    fn kv_delete(&self, program_id: &ProgramId, key: &[u8]) -> Result<(), StorageError> {
+        let cf = self.cf_handle(CF_SERVICE_KV)?;
+        let db_key = build_kv_key(program_id, key);
+        self.db().delete_cf(cf, &db_key)?;
+        Ok(())
+    }
+
+    fn kv_contains(&self, program_id: &ProgramId, key: &[u8]) -> Result<bool, StorageError> {
+        Ok(self.kv_get(program_id, key)?.is_some())
+    }
+
+    fn kv_prefix_scan(
+        &self,
+        program_id: &ProgramId,
+        prefix: &[u8],
+        max_entries: u32,
+    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, StorageError> {
+        let cf = self.cf_handle(CF_SERVICE_KV)?;
+        let db_prefix = build_kv_key(program_id, prefix);
+        let iter = self.db().prefix_iterator_cf(cf, &db_prefix);
+        let mut results = Vec::new();
+        for item in iter {
+            let (key, value) = item?;
+            if !key.starts_with(&db_prefix) {
+                break;
+            }
+            let user_key = key[PID_LEN..].to_vec();
+            results.push((user_key, value.to_vec()));
+            if results.len() >= max_entries as usize {
+                break;
+            }
+        }
+        Ok(results)
+    }
 }
 
 impl RocksStorage {
@@ -160,13 +208,21 @@ fn read_entries_indexed(
         if key.len() != prefix.len() + IDX_LEN {
             continue;
         }
+        // INVARIANT: key length == prefix.len() + IDX_LEN validated above.
         let idx: [u8; IDX_LEN] = key[prefix.len()..]
             .try_into()
-            .expect("slice is exactly IDX_LEN bytes");
+            .map_err(|_| StorageError::Decode("unexpected index length".into()))?;
         let index = u64::from_be_bytes(idx);
         entries.push((index, value.to_vec()));
     }
     Ok(entries)
+}
+
+fn build_kv_key(program_id: &ProgramId, key: &[u8]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(PID_LEN + key.len());
+    buf.extend_from_slice(program_id.as_bytes());
+    buf.extend_from_slice(key);
+    buf
 }
 
 fn validate_sector_id(sector_id: &SectorId) -> Result<(), StorageError> {
@@ -212,10 +268,9 @@ fn scan_max_index(
                     "unexpected key length in sector log".into(),
                 ));
             }
-            // slice length validated above
             let idx: [u8; IDX_LEN] = key[prefix.len()..]
                 .try_into()
-                .expect("slice is exactly IDX_LEN bytes");
+                .map_err(|_| StorageError::Decode("unexpected index length".into()))?;
             Ok(u64::from_be_bytes(idx) + 1)
         }
         Some(Err(e)) => Err(StorageError::RocksDb(e)),
@@ -293,10 +348,9 @@ fn collect_programs(
         if key.len() < PID_LEN {
             continue;
         }
-        // length validated above
         let pid: [u8; PID_LEN] = key[..PID_LEN]
             .try_into()
-            .expect("slice is exactly PID_LEN bytes");
+            .map_err(|_| StorageError::Decode("unexpected program id length".into()))?;
         if last_pid.as_ref() != Some(&pid) {
             programs.push(ProgramId::from(pid));
             last_pid = Some(pid);
@@ -319,10 +373,9 @@ fn collect_sectors(
         if key.len() < PREFIX_LEN || &key[..PID_LEN] != prefix {
             break;
         }
-        // length validated above
         let sid: [u8; SID_LEN] = key[PID_LEN..PREFIX_LEN]
             .try_into()
-            .expect("slice is exactly SID_LEN bytes");
+            .map_err(|_| StorageError::Decode("unexpected sector id length".into()))?;
         if last_sid.as_ref() != Some(&sid) {
             sectors.push(SectorId::from_bytes(sid.to_vec()));
             last_sid = Some(sid);

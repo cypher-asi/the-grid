@@ -4,14 +4,14 @@ use std::time::Duration;
 use futures::StreamExt;
 use libp2p::{
     gossipsub, identify, kad, request_response,
-    swarm::{dial_opts::DialOpts, SwarmEvent},
+    swarm::{dial_opts::DialOpts, DialError, SwarmEvent},
     Multiaddr, PeerId,
 };
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
 
-use crate::behaviour::{GridBehaviour, GridBehaviourEvent};
 use crate::addr::extract_peer_id;
+use crate::behaviour::{GridBehaviour, GridBehaviourEvent};
 use crate::builder::{build_swarm, dial_bootstrap_peers, dial_relay_peers};
 use crate::config::{KademliaMode, NetworkConfig};
 use crate::error::NetworkError;
@@ -63,6 +63,12 @@ pub struct NetworkService {
     /// accumulate in Kademlia.
     dial_backoff: HashMap<PeerId, Instant>,
     dial_backoff_duration: Duration,
+    /// Per-peer last packet-exchange timestamp, updated on every swarm event
+    /// that involves a specific peer (Ping, Identify, Gossip, Sector, etc.).
+    peer_last_activity: HashMap<PeerId, std::time::Instant>,
+    /// When `true`, private/loopback addresses are accepted for discovery
+    /// dialing, Kademlia insertion, and peer-address storage.
+    allow_private_addresses: bool,
 }
 
 impl NetworkService {
@@ -77,6 +83,7 @@ impl NetworkService {
         let max_discovery_dials = config.discovery.max_concurrent_discovery_dials;
         let dial_backoff_duration = config.discovery.dial_backoff_duration;
         let kademlia_mode = config.discovery.kademlia_mode;
+        let allow_private_addresses = config.discovery.allow_private_addresses;
         let relay_enabled = config.relay.enabled;
 
         let (mut swarm, keypair) = build_swarm(config.keypair)?;
@@ -93,7 +100,12 @@ impl NetworkService {
             .listen_on(config.listen_addr)
             .map_err(|e| NetworkError::Transport(e.to_string()))?;
 
-        dial_bootstrap_peers(&mut swarm, &config.bootstrap_peers, kademlia_enabled);
+        dial_bootstrap_peers(
+            &mut swarm,
+            &config.bootstrap_peers,
+            kademlia_enabled,
+            allow_private_addresses,
+        );
 
         let mut relay_peer_ids = HashSet::new();
         if relay_enabled {
@@ -186,6 +198,8 @@ impl NetworkService {
             pending_relay_events: Vec::new(),
             dial_backoff: HashMap::new(),
             dial_backoff_duration,
+            peer_last_activity: HashMap::new(),
+            allow_private_addresses,
         })
     }
 
@@ -213,9 +227,15 @@ impl NetworkService {
 
     /// The libp2p keypair as protobuf-encoded bytes for vault persistence.
     pub fn keypair_to_protobuf(&self) -> Vec<u8> {
+        // INVARIANT: ed25519 keypairs always have a valid protobuf encoding.
         self.keypair
             .to_protobuf_encoding()
             .expect("ed25519 keypair protobuf encoding cannot fail")
+    }
+
+    /// Clone the keypair (for building signing closures).
+    pub fn keypair(&self) -> &libp2p::identity::Keypair {
+        &self.keypair
     }
 
     /// Subscribe to a GossipSub topic (e.g. `"prog/{program_id_hex}"`).
@@ -274,6 +294,31 @@ impl NetworkService {
             .map_err(|_| NetworkError::ResponseFailed)
     }
 
+    /// Send a direct message to a specific peer.
+    pub fn send_direct(
+        &mut self,
+        peer: &PeerId,
+        message: grid_core::DirectMessage,
+    ) -> request_response::OutboundRequestId {
+        self.swarm
+            .behaviour_mut()
+            .direct_rr
+            .send_request(peer, message)
+    }
+
+    /// Send an acknowledgement for an incoming direct message.
+    pub fn send_direct_ack(
+        &mut self,
+        channel: request_response::ResponseChannel<grid_core::DirectMessageAck>,
+        ack: grid_core::DirectMessageAck,
+    ) -> Result<(), NetworkError> {
+        self.swarm
+            .behaviour_mut()
+            .direct_rr
+            .send_response(channel, ack)
+            .map_err(|_| NetworkError::ResponseFailed)
+    }
+
     /// Returns the list of currently connected peer IDs.
     pub fn connected_peers(&self) -> Vec<PeerId> {
         self.swarm.connected_peers().copied().collect()
@@ -289,6 +334,16 @@ impl NetworkService {
                 let addrs = self.peer_addresses.get(peer).cloned().unwrap_or_default();
                 (*peer, addrs)
             })
+            .collect()
+    }
+
+    /// Returns per-peer last activity as milliseconds elapsed since each
+    /// peer's most recent packet exchange (Ping, Identify, Gossip, Sector,
+    /// etc.). Only includes currently connected peers.
+    pub fn peer_last_activity_millis(&self) -> HashMap<PeerId, u64> {
+        self.peer_last_activity
+            .iter()
+            .map(|(peer, inst)| (*peer, inst.elapsed().as_millis() as u64))
             .collect()
     }
 
@@ -339,23 +394,43 @@ impl NetworkService {
             return;
         }
         let transport_only = crate::addr::strip_all_p2p(&addr);
-        if self.relay_transport_addrs.contains(&transport_only) {
-            let has_circuit = addr
+        let has_circuit = addr
+            .iter()
+            .any(|p| matches!(p, libp2p::multiaddr::Protocol::P2pCircuit));
+        if self.relay_transport_addrs.contains(&transport_only) && !has_circuit {
+            return;
+        }
+
+        // Cross-peer dedup: the same transport address must not map to two
+        // different peers simultaneously.  The latest association wins.
+        if !has_circuit {
+            let peers_to_clean: Vec<PeerId> = self
+                .peer_addresses
                 .iter()
-                .any(|p| matches!(p, libp2p::multiaddr::Protocol::P2pCircuit));
-            if !has_circuit {
-                return;
+                .filter(|(p, addrs)| {
+                    **p != peer
+                        && addrs
+                            .iter()
+                            .any(|a| crate::addr::strip_all_p2p(a) == transport_only)
+                })
+                .map(|(p, _)| *p)
+                .collect();
+            for other_peer in peers_to_clean {
+                if let Some(addrs) = self.peer_addresses.get_mut(&other_peer) {
+                    addrs.retain(|a| crate::addr::strip_all_p2p(a) != transport_only);
+                    if addrs.is_empty() {
+                        self.peer_addresses.remove(&other_peer);
+                    }
+                }
             }
         }
+
         let stored = self.peer_addresses.entry(peer).or_default();
         if stored.contains(&addr) {
             return;
         }
-        let new_ip = crate::addr::extract_ip(&addr);
-        let has_circuit = addr
-            .iter()
-            .any(|p| matches!(p, libp2p::multiaddr::Protocol::P2pCircuit));
         if !has_circuit {
+            let new_ip = crate::addr::extract_ip(&addr);
             if let Some(ref ip) = new_ip {
                 stored.retain(|existing| {
                     let is_circuit = existing
@@ -372,6 +447,11 @@ impl NetworkService {
         while stored.len() > MAX_ADDRS_PER_PEER {
             stored.remove(0);
         }
+    }
+
+    /// Returns all addresses the swarm is currently listening on.
+    pub fn listen_addresses(&self) -> Vec<Multiaddr> {
+        self.swarm.listeners().cloned().collect()
     }
 
     /// Dial a peer at the given multiaddr.
@@ -434,10 +514,12 @@ impl NetworkService {
                 debug!(%peer_id, num = %num_established, "connection established");
                 let raw_addr = endpoint.get_remote_address().clone();
                 let normalized = crate::addr::normalize_multiaddr(&raw_addr);
-                if crate::addr::is_globally_routable(&normalized) {
+                if crate::addr::is_dialable(&normalized, self.allow_private_addresses) {
                     self.insert_peer_addr(peer_id, normalized.clone());
                 }
-                if self.kademlia_enabled && crate::addr::is_globally_routable(&normalized) {
+                if self.kademlia_enabled
+                    && crate::addr::is_dialable(&normalized, self.allow_private_addresses)
+                {
                     self.swarm
                         .behaviour_mut()
                         .kademlia
@@ -446,6 +528,8 @@ impl NetworkService {
 
                 self.try_start_relay_listeners(&peer_id, &raw_addr);
                 self.try_kademlia_bootstrap();
+                self.peer_last_activity
+                    .insert(peer_id, std::time::Instant::now());
 
                 (num_established.get() == 1).then(|| NetworkEvent::PeerConnected(peer_id))
             }
@@ -458,14 +542,13 @@ impl NetworkService {
                 if num_established == 0 {
                     self.active_relay_listeners.remove(&peer_id);
                     self.discovered_peers.remove(&peer_id);
+                    self.peer_last_activity.remove(&peer_id);
                     // NOTE: peer_addresses is intentionally kept so that
                     // recently-disconnected peers survive into the peer cache
                     // and are re-dialed on next boot.
                     if !self.relay_peer_ids.contains(&peer_id) {
-                        self.dial_backoff.insert(
-                            peer_id,
-                            Instant::now() + self.dial_backoff_duration,
-                        );
+                        self.dial_backoff
+                            .insert(peer_id, Instant::now() + self.dial_backoff_duration);
                     }
                     self.try_reconnect_relay(&peer_id);
                 }
@@ -497,33 +580,124 @@ impl NetworkService {
                 None
             }
             SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
-                warn!(
-                    peer_id = ?peer_id,
-                    error = %error,
-                    "outgoing connection failed"
-                );
+                let is_wrong_peer = matches!(error, DialError::WrongPeerId { .. });
+                if is_wrong_peer {
+                    debug!(
+                        peer_id = ?peer_id,
+                        error = %error,
+                        "outgoing connection failed (wrong peer id, auto-correcting)"
+                    );
+                } else {
+                    warn!(
+                        peer_id = ?peer_id,
+                        error = %error,
+                        "outgoing connection failed"
+                    );
+                }
+                let error_string = error.to_string();
                 if self.pending_discovery_dials > 0 {
                     self.pending_discovery_dials -= 1;
                 }
                 if let Some(failed_peer) = peer_id {
                     let is_relay = self.relay_peer_ids.contains(&failed_peer);
                     if !is_relay {
-                        self.dial_backoff.insert(
-                            failed_peer,
-                            Instant::now() + self.dial_backoff_duration,
-                        );
+                        self.dial_backoff
+                            .insert(failed_peer, Instant::now() + self.dial_backoff_duration);
                     }
-                    self.peer_addresses.remove(&failed_peer);
-                    if self.kademlia_enabled && !is_relay {
-                        self.swarm
-                            .behaviour_mut()
-                            .kademlia
-                            .remove_peer(&failed_peer);
+                    match error {
+                        DialError::WrongPeerId { obtained, address } => {
+                            let normalized = crate::addr::normalize_multiaddr(&address);
+                            if let Some(addrs) = self.peer_addresses.get_mut(&failed_peer) {
+                                addrs.retain(|a| *a != normalized && *a != address);
+                                if addrs.is_empty() {
+                                    self.peer_addresses.remove(&failed_peer);
+                                }
+                            }
+                            if self.kademlia_enabled {
+                                self.swarm
+                                    .behaviour_mut()
+                                    .kademlia
+                                    .remove_address(&failed_peer, &normalized);
+                            }
+                            if crate::addr::is_dialable(&normalized, self.allow_private_addresses)
+                            {
+                                self.insert_peer_addr(obtained, normalized.clone());
+                                if self.kademlia_enabled {
+                                    self.swarm
+                                        .behaviour_mut()
+                                        .kademlia
+                                        .add_address(&obtained, normalized.clone());
+                                }
+                                // Proactively dial the actual peer at this address
+                                // instead of waiting for the next discovery round.
+                                if !self.swarm.is_connected(&obtained)
+                                    && !self
+                                        .dial_backoff
+                                        .get(&obtained)
+                                        .is_some_and(|&t| Instant::now() < t)
+                                {
+                                    let opts = DialOpts::peer_id(obtained)
+                                        .addresses(vec![normalized])
+                                        .build();
+                                    match self.swarm.dial(opts) {
+                                        Ok(()) => {
+                                            self.pending_discovery_dials += 1;
+                                            debug!(
+                                                %obtained,
+                                                %address,
+                                                "proactively dialing corrected peer"
+                                            );
+                                        }
+                                        Err(e) => {
+                                            debug!(
+                                                %obtained,
+                                                error = %e,
+                                                "failed to proactively dial corrected peer"
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            info!(
+                                expected = %failed_peer,
+                                obtained = %obtained,
+                                %address,
+                                "corrected peer address after WrongPeerId"
+                            );
+                        }
+                        DialError::Transport(ref transport_errors) => {
+                            for (addr, _) in transport_errors {
+                                let normalized = crate::addr::normalize_multiaddr(addr);
+                                if let Some(addrs) = self.peer_addresses.get_mut(&failed_peer) {
+                                    addrs.retain(|a| *a != normalized && *a != *addr);
+                                }
+                                if self.kademlia_enabled && !is_relay {
+                                    self.swarm
+                                        .behaviour_mut()
+                                        .kademlia
+                                        .remove_address(&failed_peer, &normalized);
+                                }
+                            }
+                            if self
+                                .peer_addresses
+                                .get(&failed_peer)
+                                .map_or(true, |a| a.is_empty())
+                            {
+                                self.peer_addresses.remove(&failed_peer);
+                                if self.kademlia_enabled && !is_relay {
+                                    self.swarm
+                                        .behaviour_mut()
+                                        .kademlia
+                                        .remove_peer(&failed_peer);
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 Some(NetworkEvent::ConnectionFailed {
                     peer: peer_id,
-                    error: error.to_string(),
+                    error: error_string,
                 })
             }
             _ => None,
@@ -694,7 +868,7 @@ impl NetworkService {
 
         for addr in addrs {
             let normalized = crate::addr::normalize_multiaddr(addr);
-            if crate::addr::is_globally_routable(&normalized)
+            if crate::addr::is_dialable(&normalized, self.allow_private_addresses)
                 && crate::addr::has_transport(&normalized)
             {
                 if self.kademlia_enabled {
@@ -732,9 +906,7 @@ impl NetworkService {
         }
 
         debug!(%peer_id, num_addrs = dial_addrs.len(), "auto-dialing discovered peer");
-        let opts = DialOpts::peer_id(*peer_id)
-            .addresses(dial_addrs)
-            .build();
+        let opts = DialOpts::peer_id(*peer_id).addresses(dial_addrs).build();
         match self.swarm.dial(opts) {
             Ok(()) => {
                 self.pending_discovery_dials += 1;
@@ -746,14 +918,48 @@ impl NetworkService {
     }
 
     fn map_behaviour_event(&mut self, event: GridBehaviourEvent) -> Option<NetworkEvent> {
+        let now = std::time::Instant::now();
         match event {
             GridBehaviourEvent::ConnectionLimits(_) => None,
-            GridBehaviourEvent::Gossipsub(ev) => Self::map_gossip_event(ev),
-            GridBehaviourEvent::SectorRr(ev) => Self::map_sector_rr_event(ev),
+            GridBehaviourEvent::Gossipsub(ev) => {
+                if let gossipsub::Event::Message { ref message, .. } = ev {
+                    if let Some(src) = message.source {
+                        self.peer_last_activity.insert(src, now);
+                    }
+                }
+                Self::map_gossip_event(ev)
+            }
+            GridBehaviourEvent::SectorRr(ev) => {
+                if let request_response::Event::Message { peer, .. } = &ev {
+                    self.peer_last_activity.insert(*peer, now);
+                }
+                Self::map_sector_rr_event(ev)
+            }
+            GridBehaviourEvent::DirectRr(ev) => {
+                if let request_response::Event::Message { peer, .. } = &ev {
+                    self.peer_last_activity.insert(*peer, now);
+                }
+                Self::map_direct_rr_event(ev)
+            }
             GridBehaviourEvent::Kademlia(ev) => self.map_kademlia_event(ev),
             GridBehaviourEvent::Relay(ev) => self.map_relay_event(ev),
-            GridBehaviourEvent::Identify(ev) => self.map_identify_event(ev),
-            GridBehaviourEvent::Ping(_) => None,
+            GridBehaviourEvent::Identify(ev) => {
+                match &ev {
+                    identify::Event::Received { peer_id, .. }
+                    | identify::Event::Sent { peer_id, .. }
+                    | identify::Event::Pushed { peer_id, .. } => {
+                        self.peer_last_activity.insert(*peer_id, now);
+                    }
+                    _ => {}
+                }
+                self.map_identify_event(ev)
+            }
+            GridBehaviourEvent::Ping(ping) => {
+                if ping.result.is_ok() {
+                    self.peer_last_activity.insert(ping.peer, now);
+                }
+                None
+            }
         }
     }
 
@@ -801,14 +1007,14 @@ impl NetworkService {
             "{log_message}"
         );
 
-        if crate::addr::is_globally_routable(&info.observed_addr) {
+        if crate::addr::is_dialable(&info.observed_addr, self.allow_private_addresses) {
             self.swarm.add_external_address(info.observed_addr);
         }
 
         if self.kademlia_enabled {
             for addr in &listen_addrs {
                 let normalized = crate::addr::normalize_multiaddr(addr);
-                if crate::addr::is_globally_routable(&normalized) {
+                if crate::addr::is_dialable(&normalized, self.allow_private_addresses) {
                     self.swarm
                         .behaviour_mut()
                         .kademlia
@@ -819,7 +1025,7 @@ impl NetworkService {
 
         for a in &listen_addrs {
             let normalized = crate::addr::normalize_multiaddr(a);
-            if crate::addr::is_globally_routable(&normalized) {
+            if crate::addr::is_dialable(&normalized, self.allow_private_addresses) {
                 self.insert_peer_addr(peer_id, normalized);
             }
         }
@@ -899,6 +1105,41 @@ impl NetworkService {
         }
     }
 
+    fn map_direct_rr_event(
+        event: request_response::Event<grid_core::DirectMessage, grid_core::DirectMessageAck>,
+    ) -> Option<NetworkEvent> {
+        match event {
+            request_response::Event::Message { peer, message, .. } => match message {
+                request_response::Message::Request {
+                    request, channel, ..
+                } => Some(NetworkEvent::IncomingDirectMessage {
+                    peer,
+                    message: request,
+                    channel,
+                }),
+                request_response::Message::Response {
+                    request_id,
+                    response,
+                } => Some(NetworkEvent::DirectMessageResult {
+                    peer,
+                    request_id,
+                    response,
+                }),
+            },
+            request_response::Event::OutboundFailure {
+                peer,
+                request_id,
+                error,
+                ..
+            } => Some(NetworkEvent::DirectMessageFailure {
+                peer,
+                request_id,
+                error: error.to_string(),
+            }),
+            _ => None,
+        }
+    }
+
     fn map_kademlia_event(&mut self, event: kad::Event) -> Option<NetworkEvent> {
         match event {
             kad::Event::RoutingUpdated {
@@ -909,7 +1150,7 @@ impl NetworkService {
                     .map(crate::addr::normalize_multiaddr)
                     .collect();
                 for a in &addrs {
-                    if crate::addr::is_globally_routable(a) {
+                    if crate::addr::is_dialable(a, self.allow_private_addresses) {
                         self.insert_peer_addr(peer, a.clone());
                     }
                 }
@@ -959,7 +1200,7 @@ impl NetworkService {
                 .map(crate::addr::normalize_multiaddr)
                 .collect();
             for a in &addrs {
-                if crate::addr::is_globally_routable(a) {
+                if crate::addr::is_dialable(a, self.allow_private_addresses) {
                     self.insert_peer_addr(peer_id, a.clone());
                 }
             }

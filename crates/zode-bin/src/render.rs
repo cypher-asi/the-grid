@@ -1,12 +1,12 @@
 use eframe::egui;
 
 use crate::app::ZodeApp;
+use crate::components::tokens::{self, font_size, spacing};
 use crate::components::{
     action_button, action_panel, colors, copy_button, editable_list, error_label, field_label,
-    form_grid, hint_label, icon_button, info_grid, kv_row, kv_row_copyable, loading_state,
+    form_grid, hint_label, icon_button, info_grid, kv_row, kv_stacked_copyable, loading_state,
     muted_label, section, text_input,
 };
-use crate::components::tokens::{font_size, spacing};
 use crate::helpers::format_bytes;
 use crate::state::{SettingsSection, StateSnapshot};
 
@@ -80,10 +80,8 @@ pub(crate) fn render_settings(app: &mut ZodeApp, ui: &mut egui::Ui, state: &Stat
                     target_y,
                     0.15,
                 );
-                let indicator = egui::Rect::from_min_size(
-                    egui::pos2(panel_left, anim_y),
-                    egui::vec2(2.0, h),
-                );
+                let indicator =
+                    egui::Rect::from_min_size(egui::pos2(panel_left, anim_y), egui::vec2(2.0, h));
                 ui.painter()
                     .rect_filled(indicator, 0.0, egui::Color32::WHITE);
             }
@@ -95,7 +93,8 @@ pub(crate) fn render_settings(app: &mut ZodeApp, ui: &mut egui::Ui, state: &Stat
         egui::pos2(nav_rect.max.x - spacing::MD, nav_rect.max.y - spacing::MD),
     );
     let border_stroke = egui::Stroke::new(1.0, colors::BORDER);
-    ui.painter().rect_stroke(border_rect, 0.0, border_stroke, egui::StrokeKind::Inside);
+    ui.painter()
+        .rect_stroke(border_rect, 0.0, border_stroke, egui::StrokeKind::Inside);
 
     if let Some(ref err) = app.settings_error {
         egui::TopBottomPanel::bottom("settings_error_panel")
@@ -117,16 +116,14 @@ pub(crate) fn render_settings(app: &mut ZodeApp, ui: &mut egui::Ui, state: &Stat
 
     egui::ScrollArea::vertical()
         .auto_shrink([false; 2])
-        .show(ui, |ui| {
-            match app.settings_section {
-                SettingsSection::General => render_settings_general(app, ui, running),
-                SettingsSection::Peers => render_peers_settings(app, ui),
-                SettingsSection::Relay => render_relay_peers(app, ui),
-                SettingsSection::Programs => render_programs(app, ui),
-                SettingsSection::Discovery => render_discovery_settings(app, ui),
-                SettingsSection::RpcServer => render_rpc_settings(app, ui),
-                SettingsSection::Info => render_info(ui, state),
-            }
+        .show(ui, |ui| match app.settings_section {
+            SettingsSection::General => render_settings_general(app, ui, running),
+            SettingsSection::Peers => render_peers_settings(app, ui),
+            SettingsSection::Relay => render_relay_peers(app, ui),
+            SettingsSection::Programs => render_programs(app, ui),
+            SettingsSection::Discovery => render_discovery_settings(app, ui),
+            SettingsSection::RpcServer => render_rpc_settings(app, ui),
+            SettingsSection::Info => render_info(ui, state),
         });
 
     if do_boot {
@@ -182,12 +179,12 @@ fn render_settings_general(app: &mut ZodeApp, ui: &mut egui::Ui, running: bool) 
         ui.add_space(spacing::MD);
 
         form_grid(ui, "settings_grid", |ui| {
-                field_label(ui, "Data Directory");
-                ui.add(text_input(&mut app.settings.data_dir, 400.0));
-                ui.end_row();
-                field_label(ui, "Listen Address");
-                ui.add(text_input(&mut app.settings.listen_addr, 400.0));
-                ui.end_row();
+            field_label(ui, "Data Directory");
+            ui.add(text_input(&mut app.settings.data_dir, 400.0));
+            ui.end_row();
+            field_label(ui, "Listen Address");
+            ui.add(text_input(&mut app.settings.listen_addr, 400.0));
+            ui.end_row();
         });
     });
 }
@@ -327,7 +324,6 @@ fn render_rpc_settings(app: &mut ZodeApp, ui: &mut egui::Ui) {
     });
 }
 
-
 // ---------------------------------------------------------------------------
 // Status
 // ---------------------------------------------------------------------------
@@ -358,8 +354,9 @@ pub(crate) fn render_status(app: &mut ZodeApp, ui: &mut egui::Ui, state: &StateS
     };
 
     let sections_id = egui::Id::new("status_sections_h");
-    let prev_sections_h: f32 =
-        ui.ctx().data_mut(|d| d.get_temp(sections_id).unwrap_or(300.0));
+    let prev_sections_h: f32 = ui
+        .ctx()
+        .data_mut(|d| d.get_temp(sections_id).unwrap_or(300.0));
     let viz_h = (ui.available_height() - prev_sections_h - spacing::MD).max(100.0);
 
     egui::Frame::default()
@@ -376,9 +373,22 @@ pub(crate) fn render_status(app: &mut ZodeApp, ui: &mut egui::Ui, state: &StateS
 
     ui.add_space(spacing::MD);
     let sections_top = ui.cursor().top();
-    render_zode_status(ui, status, state);
-    render_storage_status(ui, status);
-    render_metrics_status(ui, &status.metrics);
+    let service_count = app
+        .zode
+        .as_ref()
+        .and_then(|z| z.service_registry().try_read().ok())
+        .map(|reg| {
+            let count = reg.list_services().len();
+            drop(reg);
+            count
+        })
+        .unwrap_or(0);
+
+    render_zode_status(ui, status, state, service_count);
+    ui.columns(2, |cols| {
+        render_storage_status(&mut cols[0], status);
+        render_metrics_status(&mut cols[1], &status.metrics);
+    });
     render_rpc_status(ui, status);
     let sections_h = ui.min_rect().bottom() - sections_top;
     ui.ctx()
@@ -400,27 +410,29 @@ pub(crate) fn render_status(app: &mut ZodeApp, ui: &mut egui::Ui, state: &StateS
     }
 }
 
-fn render_zode_status(ui: &mut egui::Ui, status: &zode::ZodeStatus, state: &StateSnapshot) {
+fn render_zode_status(
+    ui: &mut egui::Ui,
+    status: &zode::ZodeStatus,
+    state: &StateSnapshot,
+    service_count: usize,
+) {
     let full_addr = state
         .listen_addr
         .as_ref()
         .map(|listen| format!("{listen}/p2p/{}", status.zode_id));
 
     section(ui, "ZODE", |ui| {
-        info_grid(ui, "status_grid", |ui| {
-            kv_row_copyable(ui, "ZODE ID", &status.zode_id);
+        kv_stacked_copyable(ui, "ZODE ID", &status.zode_id);
 
+        if let Some(ref addr) = full_addr {
+            kv_stacked_copyable(ui, "Address", addr);
+        } else {
             field_label(ui, "Address");
-            ui.horizontal(|ui| {
-                if let Some(ref addr) = full_addr {
-                    ui.monospace(addr);
-                    copy_button(ui, addr);
-                } else {
-                    muted_label(ui, "resolving...");
-                }
-            });
-            ui.end_row();
+            muted_label(ui, "resolving...");
+            ui.add_space(spacing::SM);
+        }
 
+        info_grid(ui, "status_grid", |ui| {
             kv_row(
                 ui,
                 if status.peer_count == 1 {
@@ -431,6 +443,7 @@ fn render_zode_status(ui: &mut egui::Ui, status: &zode::ZodeStatus, state: &Stat
                 &format!("{}", status.peer_count),
             );
             kv_row(ui, "Programs", &format!("{}", status.topics.len()));
+            kv_row(ui, "Services", &format!("{}", service_count));
         });
     });
 }
@@ -546,61 +559,277 @@ pub(crate) fn render_log(app: &mut ZodeApp, ui: &mut egui::Ui, state: &StateSnap
     let should_scroll = app.log_scroll_to_bottom;
     app.log_scroll_to_bottom = false;
 
-    section(
-        ui,
-        &format!("Live Log ({})", state.log_entries.len()),
-        |ui| {
+    let total = state.log_entries.len();
+
+    let active_services: Vec<String> = app
+        .zode
+        .as_ref()
+        .and_then(|z| z.service_registry().try_read().ok())
+        .map(|reg| {
+            reg.list_services()
+                .into_iter()
+                .filter(|s| s.running)
+                .map(|s| s.descriptor.name)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let nav_resp = egui::SidePanel::left("log_filter_nav")
+        .exact_width(168.0)
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(
+            egui::Frame::default()
+                .fill(colors::PANEL_BG)
+                .inner_margin(egui::Margin {
+                    left: 0,
+                    right: spacing::MD as i8,
+                    top: spacing::LG as i8,
+                    bottom: spacing::LG as i8,
+                })
+                .outer_margin(egui::Margin {
+                    left: 0,
+                    right: spacing::MD as i8,
+                    top: 0,
+                    bottom: 0,
+                }),
+        )
+        .show_inside(ui, |ui| {
             ui.set_min_height(ui.available_height());
-            egui::ScrollArea::vertical()
-                .auto_shrink([false; 2])
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    if state.log_entries.is_empty() {
-                        ui.label(
-                            egui::RichText::new("No log entries yet.")
-                                .monospace()
-                                .color(colors::LOG_NORMAL),
-                        );
-                    } else {
-                        let font_id = egui::TextStyle::Monospace.resolve(ui.style());
-                        let mut job = egui::text::LayoutJob::default();
-                        for (i, entry) in state.log_entries.iter().enumerate() {
-                            if i > 0 {
-                                job.append("\n", 0.0, egui::TextFormat {
+            ui.set_width(ui.available_width());
+
+            let panel_left = ui.cursor().min.x;
+            let mut row_positions: Vec<(&'static str, f32, f32)> = Vec::new();
+
+            // TYPE group header
+            ui.add_space(spacing::XS);
+            let header_h = ui.text_style_height(&egui::TextStyle::Body);
+            let (_, header_rect) = ui.allocate_space(egui::vec2(ui.available_width(), header_h));
+            ui.painter().text(
+                egui::pos2(header_rect.min.x + spacing::LG, header_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                "TYPE",
+                egui::FontId::proportional(font_size::SMALL),
+                colors::TEXT_SECONDARY,
+            );
+            ui.add_space(spacing::XS);
+
+            {
+                let active = app.log_level_filter.is_none();
+                let (clicked, y, h) = filter_nav_item(ui, "ALL", active, None);
+                let key = "type_all";
+                row_positions.push((key, y, h));
+                if clicked {
+                    app.log_level_filter = None;
+                }
+            }
+
+            for level in zode::LogLevel::ALL {
+                let active = app.log_level_filter == Some(level);
+                let color = log_level_color(level);
+                let (clicked, y, h) = filter_nav_item(ui, level.label(), active, Some(color));
+                let _ = (y, h);
+                if active {
+                    row_positions.push(("type_active", y, h));
+                }
+                if clicked {
+                    app.log_level_filter = if active { None } else { Some(level) };
+                }
+            }
+
+            ui.add_space(spacing::LG);
+
+            // SERVICE group header
+            let (_, svc_header_rect) =
+                ui.allocate_space(egui::vec2(ui.available_width(), header_h));
+            ui.painter().text(
+                egui::pos2(
+                    svc_header_rect.min.x + spacing::LG,
+                    svc_header_rect.center().y,
+                ),
+                egui::Align2::LEFT_CENTER,
+                "SERVICE",
+                egui::FontId::proportional(font_size::SMALL),
+                colors::TEXT_SECONDARY,
+            );
+            ui.add_space(spacing::XS);
+
+            {
+                let active = app.log_service_filter.is_none();
+                let (clicked, y, h) = filter_nav_item(ui, "ALL", active, None);
+                if active {
+                    row_positions.push(("svc_active", y, h));
+                }
+                if clicked {
+                    app.log_service_filter = None;
+                }
+            }
+
+            for svc in &active_services {
+                let active = app.log_service_filter.as_deref() == Some(svc.as_str());
+                let (clicked, y, h) = filter_nav_item(ui, svc, active, None);
+                if active {
+                    row_positions.push(("svc_active", y, h));
+                }
+                if clicked {
+                    app.log_service_filter = if active { None } else { Some(svc.clone()) };
+                }
+            }
+
+            // Animated indicator bar for level filter
+            let indicator_target = if app.log_level_filter.is_none() {
+                row_positions.iter().find(|(k, _, _)| *k == "type_all")
+            } else {
+                row_positions.iter().find(|(k, _, _)| *k == "type_active")
+            };
+            if let Some(&(_, target_y, h)) = indicator_target {
+                let anim_y = ui.ctx().animate_value_with_time(
+                    egui::Id::new("log_type_indicator_y"),
+                    target_y,
+                    0.15,
+                );
+                let indicator =
+                    egui::Rect::from_min_size(egui::pos2(panel_left, anim_y), egui::vec2(2.0, h));
+                ui.painter()
+                    .rect_filled(indicator, 0.0, egui::Color32::WHITE);
+            }
+        });
+
+    let nav_rect = nav_resp.response.rect;
+    let nav_border = egui::Rect::from_min_max(
+        nav_rect.min,
+        egui::pos2(nav_rect.max.x - spacing::MD, nav_rect.max.y),
+    );
+    ui.painter().rect_stroke(
+        nav_border,
+        0.0,
+        tokens::border_stroke(),
+        egui::StrokeKind::Inside,
+    );
+
+    // Filter entries
+    let filtered: Vec<&crate::state::LogEntry> = state
+        .log_entries
+        .iter()
+        .filter(|e| {
+            if let Some(ref level) = app.log_level_filter {
+                if e.level != *level {
+                    return false;
+                }
+            }
+            if let Some(ref svc) = app.log_service_filter {
+                if e.service.as_deref() != Some(svc.as_str()) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    let filtered_count = filtered.len();
+
+    let title = if filtered_count == total {
+        format!("Live Log ({total})")
+    } else {
+        format!("Live Log ({filtered_count} / {total})")
+    };
+
+    section(ui, &title, |ui| {
+        ui.set_min_height(ui.available_height());
+        egui::ScrollArea::vertical()
+            .auto_shrink([false; 2])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                if filtered.is_empty() {
+                    ui.label(
+                        egui::RichText::new("No log entries yet.")
+                            .monospace()
+                            .color(colors::LOG_NORMAL),
+                    );
+                } else {
+                    let font_id = egui::TextStyle::Monospace.resolve(ui.style());
+                    let mut job = egui::text::LayoutJob::default();
+                    for (i, entry) in filtered.iter().enumerate() {
+                        if i > 0 {
+                            job.append(
+                                "\n",
+                                0.0,
+                                egui::TextFormat {
                                     font_id: font_id.clone(),
                                     ..Default::default()
-                                });
-                            }
-                            let color = log_entry_color(entry);
-                            job.append(entry, 0.0, egui::TextFormat {
+                                },
+                            );
+                        }
+                        let color = log_level_color(entry.level);
+                        job.append(
+                            &entry.line,
+                            0.0,
+                            egui::TextFormat {
                                 font_id: font_id.clone(),
                                 color,
                                 ..Default::default()
-                            });
-                        }
-                        ui.label(job);
+                            },
+                        );
                     }
-                    if should_scroll {
-                        ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
-                    }
-                });
-        },
-    );
+                    ui.label(job);
+                }
+                if should_scroll {
+                    ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
+                }
+            });
+    });
 }
 
-fn log_entry_color(entry: &str) -> egui::Color32 {
-    use zode::LogLevel;
-    match LogLevel::from_log_line(entry) {
-        LogLevel::Reject => colors::LOG_REJECT,
-        LogLevel::Gossip => colors::LOG_GOSSIP,
-        LogLevel::Discovery => colors::LOG_DISCOVERY,
-        LogLevel::PeerConnect => colors::CONNECTED,
-        LogLevel::PeerDisconnect => colors::LOG_PEER_DISCONNECT,
-        LogLevel::Relay => colors::LOG_RELAY,
-        LogLevel::DialError => colors::LOG_DIAL_ERROR,
-        LogLevel::Rpc => colors::LOG_RPC,
-        LogLevel::Shutdown => colors::LOG_SHUTDOWN,
-        LogLevel::Normal => colors::LOG_NORMAL,
+fn filter_nav_item(
+    ui: &mut egui::Ui,
+    label: &str,
+    active: bool,
+    color_dot: Option<egui::Color32>,
+) -> (bool, f32, f32) {
+    let row_height = ui.spacing().interact_size.y;
+    let row_width = ui.available_width();
+    let (row_id, row_rect) = ui.allocate_space(egui::vec2(row_width, row_height));
+    let response = ui.interact(row_rect, row_id, egui::Sense::click());
+
+    let text_color = if active || response.hovered() {
+        egui::Color32::WHITE
+    } else {
+        egui::Color32::from_gray(180)
+    };
+
+    let mut text_x = row_rect.min.x + spacing::LG;
+
+    if let Some(dot_color) = color_dot {
+        let dot_center = egui::pos2(text_x + 4.0, row_rect.center().y);
+        ui.painter().circle_filled(dot_center, 3.5, dot_color);
+        text_x += 14.0;
+    }
+
+    let text_pos = egui::pos2(text_x, row_rect.center().y);
+    let label_upper = label.to_uppercase();
+    ui.painter().text(
+        text_pos,
+        egui::Align2::LEFT_CENTER,
+        &label_upper,
+        egui::FontId::proportional(font_size::BODY),
+        text_color,
+    );
+
+    (response.clicked(), row_rect.min.y, row_height)
+}
+
+fn log_level_color(level: zode::LogLevel) -> egui::Color32 {
+    match level {
+        zode::LogLevel::Reject => colors::LOG_REJECT,
+        zode::LogLevel::Gossip => colors::LOG_GOSSIP,
+        zode::LogLevel::Discovery => colors::LOG_DISCOVERY,
+        zode::LogLevel::PeerConnect => colors::CONNECTED,
+        zode::LogLevel::PeerDisconnect => colors::LOG_PEER_DISCONNECT,
+        zode::LogLevel::Relay => colors::LOG_RELAY,
+        zode::LogLevel::DialError => colors::LOG_DIAL_ERROR,
+        zode::LogLevel::Rpc => colors::LOG_RPC,
+        zode::LogLevel::Shutdown => colors::LOG_SHUTDOWN,
+        zode::LogLevel::Normal => colors::LOG_NORMAL,
     }
 }
 

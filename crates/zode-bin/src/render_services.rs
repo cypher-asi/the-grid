@@ -7,9 +7,10 @@ use zode::Zode;
 use crate::app::ZodeApp;
 use crate::components::tokens::{self, font_size, spacing};
 use crate::components::{colors, loading_state, muted_label, section};
+use crate::state::DetailSelection;
 
 const CARD_WIDTH: f32 = 260.0;
-const CARD_HEIGHT: f32 = 100.0;
+const CARD_HEIGHT: f32 = 130.0;
 const CHECKBOX_SIZE: f32 = 18.0;
 
 pub(crate) fn render_services(app: &mut ZodeApp, ui: &mut egui::Ui) {
@@ -22,7 +23,7 @@ pub(crate) fn render_services(app: &mut ZodeApp, ui: &mut egui::Ui) {
 
     section(ui, "DEFAULT SERVICES", |ui| {
         let registry = zode.service_registry();
-        let Ok(registry) = registry.try_lock() else {
+        let Ok(registry) = registry.try_read() else {
             muted_label(ui, "Loading services…");
             return;
         };
@@ -45,7 +46,14 @@ pub(crate) fn render_services(app: &mut ZodeApp, ui: &mut egui::Ui) {
         for row in services.chunks(cols) {
             ui.horizontal(|ui| {
                 for svc in row {
-                    service_card(ui, svc, &app.rt, &zode);
+                    service_card(
+                        ui,
+                        svc,
+                        &app.rt,
+                        &zode,
+                        &mut app.detail_selection,
+                        &mut app.detail_closing,
+                    );
                     ui.add_space(spacing::MD);
                 }
             });
@@ -59,16 +67,21 @@ fn service_card(
     svc: &grid_service::ServiceInfo,
     rt: &Runtime,
     zode: &Arc<Zode>,
+    detail_selection: &mut Option<DetailSelection>,
+    detail_closing: &mut bool,
 ) {
     let id_hex = svc.id.to_hex();
     let short_id = &id_hex[..8.min(id_hex.len())];
 
-    let border_color = colors::BORDER;
+    let is_selected = *detail_selection == Some(DetailSelection::Service(svc.id));
+    let border_color = if is_selected {
+        egui::Color32::WHITE
+    } else {
+        colors::BORDER
+    };
 
-    let (rect, resp) = ui.allocate_exact_size(
-        egui::vec2(CARD_WIDTH, CARD_HEIGHT),
-        egui::Sense::hover(),
-    );
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(CARD_WIDTH, CARD_HEIGHT), egui::Sense::click());
 
     let painter = ui.painter_at(rect);
 
@@ -88,6 +101,7 @@ fn service_card(
             egui::Stroke::NONE,
             egui::StrokeKind::Inside,
         );
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
     let pad = spacing::LG;
@@ -135,10 +149,10 @@ fn service_card(
     painter.rect(
         cb_rect,
         0.0,
-        if svc.running {
-            colors::CONNECTED
+        if cb_hovered {
+            egui::Color32::from_gray(30)
         } else {
-            egui::Color32::TRANSPARENT
+            egui::Color32::BLACK
         },
         egui::Stroke::new(tokens::STROKE_DEFAULT, cb_border),
         egui::StrokeKind::Inside,
@@ -154,11 +168,11 @@ fn service_card(
         ];
         painter.line_segment(
             [points[0], points[1]],
-            egui::Stroke::new(2.0, colors::SURFACE_DARK),
+            egui::Stroke::new(2.0, colors::CONNECTED),
         );
         painter.line_segment(
             [points[1], points[2]],
-            egui::Stroke::new(2.0, colors::SURFACE_DARK),
+            egui::Stroke::new(2.0, colors::CONNECTED),
         );
     }
 
@@ -186,6 +200,20 @@ fn service_card(
         colors::TEXT_MUTED,
     );
 
+    if !svc.descriptor.summary.is_empty() {
+        let summary_rect = egui::Rect::from_min_max(
+            egui::pos2(inner.left(), inner.top() + 38.0),
+            egui::pos2(inner.right(), inner.bottom() - 22.0),
+        );
+        let galley = painter.layout(
+            svc.descriptor.summary.clone(),
+            egui::FontId::proportional(font_size::ACTION),
+            colors::TEXT_SECONDARY,
+            summary_rect.width(),
+        );
+        painter.galley(summary_rect.left_top(), galley, colors::TEXT_SECONDARY);
+    }
+
     let required = svc.descriptor.required_programs.len();
     let owned = svc.descriptor.owned_programs.len();
     let detail = format!("{short_id}…  ·  {required} req, {owned} owned");
@@ -210,4 +238,9 @@ fn service_card(
         egui::FontId::proportional(font_size::SMALL),
         status_color,
     );
+
+    if resp.clicked() && !cb_resp.clicked() {
+        *detail_selection = Some(DetailSelection::Service(svc.id));
+        *detail_closing = false;
+    }
 }

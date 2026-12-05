@@ -6,16 +6,18 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use grid_core::ProgramId;
 use grid_programs_zid::{ZidDescriptor, ZidMessage};
-use grid_service::{Service, ServiceContext, ServiceDescriptor, ServiceError};
+use grid_service::{RouteInfo, Service, ServiceContext, ServiceDescriptor, ServiceError};
 use serde::Deserialize;
 use std::sync::Arc;
 
+/// Service that resolves DIDs to their on-Zode identity records.
 pub struct IdentityService {
     descriptor: ServiceDescriptor,
     zid_v1_program_id: ProgramId,
 }
 
 impl IdentityService {
+    /// Create a new `IdentityService`, resolving required ZID program IDs.
     pub fn new() -> Result<Self, ServiceError> {
         let zid_v1_pid = ZidDescriptor::v1()
             .program_id()
@@ -32,6 +34,7 @@ impl IdentityService {
                 version: "1.0.0".into(),
                 required_programs: required,
                 owned_programs: vec![],
+                summary: "A sovereign identity system backed by post-quantum cryptography.".into(),
             },
             zid_v1_program_id: zid_v1_pid,
         })
@@ -40,6 +43,7 @@ impl IdentityService {
 
 impl Default for IdentityService {
     fn default() -> Self {
+        // INVARIANT: ZID descriptor program_id uses compile-time constants.
         Self::new().expect("identity service descriptor should be valid")
     }
 }
@@ -67,6 +71,21 @@ impl Service for IdentityService {
         tracing::info!("Identity service stopped");
         Ok(())
     }
+
+    fn route_info(&self) -> Vec<RouteInfo> {
+        vec![
+            RouteInfo {
+                method: "POST",
+                path: "/resolve",
+                description: "Resolve a DID to its identity record",
+            },
+            RouteInfo {
+                method: "GET",
+                path: "/health",
+                description: "Service health check",
+            },
+        ]
+    }
 }
 
 #[derive(Deserialize)]
@@ -74,10 +93,19 @@ struct ResolveRequest {
     did: String,
 }
 
+const MAX_DID_LEN: usize = 256;
+
 async fn resolve_handler(
     State(store): State<Arc<grid_service::ProgramStore>>,
     Json(req): Json<ResolveRequest>,
 ) -> impl IntoResponse {
+    if req.did.is_empty() || req.did.len() > MAX_DID_LEN {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "invalid DID length" })),
+        )
+            .into_response();
+    }
     let key = format!("did/{}", req.did);
     match store.get(key.as_bytes()) {
         Ok(Some(bytes)) => match grid_core::decode_canonical::<ZidMessage>(&bytes) {
@@ -111,4 +139,42 @@ async fn resolve_handler(
 
 async fn health_handler() -> impl IntoResponse {
     Json(serde_json::json!({ "status": "ok" }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grid_service::Service;
+
+    #[test]
+    fn new_succeeds() {
+        let svc = IdentityService::new().expect("IdentityService::new() should succeed");
+        assert_eq!(svc.descriptor.name, "IDENTITY");
+    }
+
+    #[test]
+    fn descriptor_has_expected_name_and_version() {
+        let svc = IdentityService::default();
+        let desc = svc.descriptor();
+        assert_eq!(desc.name, "IDENTITY");
+        assert_eq!(desc.version, "1.0.0");
+        assert!(
+            !desc.required_programs.is_empty(),
+            "should require at least one program"
+        );
+    }
+
+    #[test]
+    fn route_info_contains_expected_paths() {
+        let svc = IdentityService::default();
+        let routes = svc.route_info();
+
+        assert_eq!(routes.len(), 2);
+
+        assert_eq!(routes[0].method, "POST");
+        assert_eq!(routes[0].path, "/resolve");
+
+        assert_eq!(routes[1].method, "GET");
+        assert_eq!(routes[1].path, "/health");
+    }
 }

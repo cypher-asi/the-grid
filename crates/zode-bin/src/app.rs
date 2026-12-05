@@ -5,14 +5,14 @@ use tokio::runtime::Runtime;
 use tokio::sync::Mutex;
 use zode::{LogEvent, Zode};
 
-use crate::components::{
-    auth_panel_frame, auth_screen_panel, colors, error_label, link_button, status_dot,
-    text_input_password, title_bar_frame, title_bar_icon,
-};
 use crate::components::tokens::{font_size, spacing};
+use crate::components::{
+    auth_panel_frame, auth_screen_panel, colors, error_label, link_button, status_bar_frame,
+    status_dot, text_input_password, title_bar_frame, title_bar_icon,
+};
 use crate::profile::{self, ProfileMeta};
 use crate::settings::Settings;
-use crate::state::{AppPhase, AppState, SettingsSection, Tab, MAX_LOG_ENTRIES};
+use crate::state::{AppPhase, AppState, DetailSelection, SettingsSection, Tab, MAX_LOG_ENTRIES};
 
 pub(crate) struct ZodeApp {
     pub rt: Runtime,
@@ -34,13 +34,71 @@ pub(crate) struct ZodeApp {
     pub profiles: Vec<ProfileMeta>,
     pub unlock_password: String,
     pub unlock_error: Option<String>,
+    /// One-shot flag: when set, the next render of the unlock screen
+    /// requests focus on the password input. Set on app start and on
+    /// every transition into `AppPhase::Unlock` so the cursor lands in
+    /// the password field without the user having to click it.
+    pub unlock_focus_pending: bool,
     pub confirm_delete_profile: Option<String>,
     pub reveal_start: Option<f64>,
     pub status_first_seen: Option<f64>,
     pub log_scroll_to_bottom: bool,
+    pub log_level_filter: Option<zode::LogLevel>,
+    pub log_service_filter: Option<String>,
     pub active_profile_id: Option<String>,
     pub session_password: Option<String>,
     pub settings_section: SettingsSection,
+    pub detail_selection: Option<DetailSelection>,
+    pub detail_closing: bool,
+    detail_panel_anim: PanelAnim,
+}
+
+/// Tracks a smoothstep animation between two width values.
+struct PanelAnim {
+    from: f32,
+    to: f32,
+    start: Option<f64>,
+}
+
+impl Default for PanelAnim {
+    fn default() -> Self {
+        Self {
+            from: 0.0,
+            to: 0.0,
+            start: None,
+        }
+    }
+}
+
+impl PanelAnim {
+    const DURATION: f64 = 0.2;
+
+    fn ease(t: f32) -> f32 {
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    fn value(&self, now: f64) -> f32 {
+        match self.start {
+            Some(start) => {
+                let t = ((now - start) / Self::DURATION).clamp(0.0, 1.0) as f32;
+                self.from + (self.to - self.from) * Self::ease(t)
+            }
+            None => self.to,
+        }
+    }
+
+    fn animating(&self, now: f64) -> bool {
+        self.start
+            .is_some_and(|start| (now - start) < Self::DURATION)
+    }
+
+    fn set_target(&mut self, target: f32, now: f64) {
+        if (self.to - target).abs() > 0.5 {
+            self.from = self.value(now);
+            self.to = target;
+            self.start = Some(now);
+        }
+    }
 }
 
 impl ZodeApp {
@@ -80,13 +138,19 @@ impl ZodeApp {
             profiles,
             unlock_password: String::new(),
             unlock_error: None,
+            unlock_focus_pending: true,
             confirm_delete_profile: None,
             reveal_start: None,
             status_first_seen: None,
             log_scroll_to_bottom: false,
+            log_level_filter: None,
+            log_service_filter: None,
             active_profile_id: None,
             session_password: None,
             settings_section: SettingsSection::General,
+            detail_selection: None,
+            detail_closing: false,
+            detail_panel_anim: PanelAnim::default(),
         }
     }
 
@@ -96,6 +160,7 @@ impl ZodeApp {
         let base = profile::base_dir();
         if let Some(ref id) = self.active_profile_id {
             profile::settings_path_for_profile(&base, id)
+                .unwrap_or_else(|_| profile::global_settings_path(&base))
         } else {
             profile::global_settings_path(&base)
         }
@@ -156,6 +221,7 @@ impl ZodeApp {
         self.icon_texture
             .get_or_insert_with(|| {
                 let png = include_bytes!("../assets/icon.png");
+                // INVARIANT: icon.png is a compile-time embedded valid PNG asset.
                 let img = image::load_from_memory(png).expect("bad icon png");
                 let rgba = img.to_rgba8();
                 let pixels = rgba.as_flat_samples();
@@ -171,14 +237,15 @@ impl ZodeApp {
     pub(crate) fn attempt_unlock(&mut self, profile_id: &str) {
         let base = profile::base_dir();
         match profile::unlock_profile(&base, profile_id, &self.unlock_password) {
-            Ok(plaintext) => {
+            Ok(mut plaintext) => {
                 self.unlock_error = None;
                 self.active_profile_id = Some(profile_id.to_string());
                 self.session_password = Some(self.unlock_password.clone());
                 self.unlock_password.clear();
 
-                let settings_path = profile::settings_path_for_profile(&base, profile_id);
-                self.settings = Settings::load_from(&settings_path);
+                if let Ok(settings_path) = profile::settings_path_for_profile(&base, profile_id) {
+                    self.settings = Settings::load_from(&settings_path);
+                }
 
                 let shares: Vec<zid::ShamirShare> = plaintext
                     .shares
@@ -188,8 +255,32 @@ impl ZodeApp {
                 self.identity_state.shares = shares;
                 self.identity_state.identity_id = plaintext.identity_id;
 
-                let libp2p_keypair =
-                    grid_net::Keypair::from_protobuf_encoding(&plaintext.libp2p_keypair).ok();
+                // Migrate pre-fix profiles that were saved with an empty
+                // `libp2p_keypair`: synthesise a fresh keypair, seal it
+                // back into the vault, and use it for this boot. After
+                // the write-back the peer id is stable across all future
+                // restarts. Decoding errors on a non-empty field are
+                // also treated as "regenerate" so a corrupted blob does
+                // not permanently lock the user out of a stable peer id.
+                let libp2p_keypair = match grid_net::Keypair::from_protobuf_encoding(
+                    &plaintext.libp2p_keypair,
+                ) {
+                    Ok(kp) => Some(kp),
+                    Err(_) => match Self::ensure_persisted_libp2p_keypair(
+                        &base,
+                        profile_id,
+                        self.session_password.as_deref().unwrap_or_default(),
+                        &mut plaintext,
+                    ) {
+                        Ok(kp) => Some(kp),
+                        Err(e) => {
+                            tracing::warn!(
+                                "failed to persist libp2p keypair for profile {profile_id}: {e}"
+                            );
+                            None
+                        }
+                    },
+                };
 
                 let caps = zid::MachineKeyCapabilities::from_bits_truncate(plaintext.capabilities);
                 let mk_result = std::thread::Builder::new()
@@ -210,11 +301,18 @@ impl ZodeApp {
                             )
                         }
                     })
-                    .expect("spawn derive thread")
-                    .join()
-                    .expect("derive thread panicked");
+                    .map_err(|e| format!("spawn derive thread: {e}"))
+                    .and_then(|h| h.join().map_err(|_| "derive thread panicked".to_string()));
 
-                if let Ok(kp) = mk_result {
+                let mk_result = match mk_result {
+                    Ok(inner) => inner.ok(),
+                    Err(e) => {
+                        tracing::warn!("vault key derivation thread failed: {e}");
+                        None
+                    }
+                };
+
+                if let Some(kp) = mk_result {
                     let pk = kp.public_key();
                     let did = zid::ed25519_to_did_key(&pk.ed25519_bytes());
                     self.identity_state.did = Some(did.clone());
@@ -230,8 +328,9 @@ impl ZodeApp {
                         });
                 }
 
-                let data_dir = profile::data_dir_for_profile(&base, profile_id);
-                self.settings.data_dir = data_dir.to_string_lossy().to_string();
+                if let Ok(data_dir) = profile::data_dir_for_profile(&base, profile_id) {
+                    self.settings.data_dir = data_dir.to_string_lossy().to_string();
+                }
 
                 if self.zode.is_some() {
                     self.phase = AppPhase::Running;
@@ -250,8 +349,42 @@ impl ZodeApp {
                 self.phase = AppPhase::Unlock {
                     profile_id: profile_id.to_string(),
                 };
+                self.unlock_focus_pending = true;
             }
         }
+    }
+
+    /// One-shot migration: synthesise a fresh libp2p keypair, write it
+    /// back into the vault, and return it for this boot.
+    ///
+    /// Used by [`Self::attempt_unlock`] for profiles whose stored
+    /// `libp2p_keypair` field is missing or unparseable. After the
+    /// write-back the peer id stays stable across all future restarts
+    /// without any further user interaction.
+    ///
+    /// Returns the freshly generated keypair on success so the caller
+    /// can hand it to `boot_zode_with_keypair` immediately. Errors are
+    /// surfaced verbatim so the caller can log + fall back to the
+    /// pre-fix behaviour (random keypair per boot) rather than blocking
+    /// the unlock entirely.
+    fn ensure_persisted_libp2p_keypair(
+        base: &std::path::Path,
+        profile_id: &str,
+        password: &str,
+        plaintext: &mut crate::vault::VaultPlaintext,
+    ) -> Result<grid_net::Keypair, String> {
+        let kp = grid_net::Keypair::generate_ed25519();
+        let bytes = kp
+            .to_protobuf_encoding()
+            .map_err(|e| format!("encode keypair: {e}"))?;
+        plaintext.libp2p_keypair = bytes;
+        profile::update_vault(base, profile_id, plaintext, password)
+            .map_err(|e| format!("update vault: {e}"))?;
+        tracing::info!(
+            profile_id = %profile_id,
+            "persisted freshly-generated libp2p keypair into vault"
+        );
+        Ok(kp)
     }
 
     pub(crate) fn boot_zode_with_keypair(&mut self, keypair: Option<grid_net::Keypair>) {
@@ -294,6 +427,8 @@ impl ZodeApp {
                     self.peer_cache_path(),
                     persist_rx,
                 ));
+
+                self.init_interlink();
             }
             Err(e) => {
                 self.settings_error = Some(format!("Start failed: {e}"));
@@ -304,9 +439,10 @@ impl ZodeApp {
     pub fn boot_zode(&mut self) {
         // Preserve the keypair from the running node so the identity
         // survives a restart triggered from settings.
-        let keypair = self.zode.as_ref().and_then(|z| {
-            grid_net::Keypair::from_protobuf_encoding(z.keypair_protobuf()).ok()
-        });
+        let keypair = self
+            .zode
+            .as_ref()
+            .and_then(|z| grid_net::Keypair::from_protobuf_encoding(z.keypair_protobuf()).ok());
 
         self.boot_zode_with_keypair(keypair);
     }
@@ -357,55 +493,143 @@ impl ZodeApp {
                     path = %cache_path.display(),
                     "persisting peer cache"
                 );
-                if let Err(e) = crate::settings::save_peer_cache(&cache_path, &addrs) {
-                    tracing::warn!("failed to persist peer cache: {e}");
-                }
+                let path = cache_path.clone();
+                let peers = addrs.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Err(e) = crate::settings::save_peer_cache(&path, &peers) {
+                        tracing::warn!("failed to persist peer cache: {e}");
+                    }
+                })
+                .await;
             }
         })
     }
 
     fn spawn_log_listener(rt: &Runtime, zode: &Arc<Zode>, shared: &Arc<Mutex<AppState>>) {
+        use std::collections::HashMap;
+
         let log_shared = Arc::clone(shared);
         let mut event_rx = zode.subscribe_events();
+
+        let registry = zode.service_registry();
+        let registry_clone = Arc::clone(registry);
+
         rt.spawn(async move {
+            let (mut svc_event_rx, program_to_service, sid_to_name) = {
+                let reg = registry_clone.read().await;
+                let rx = reg.event_tx().subscribe();
+                let mut p2s: HashMap<String, String> = HashMap::new();
+                let mut s2n: HashMap<grid_service::ServiceId, String> = HashMap::new();
+                for info in reg.list_services() {
+                    let name = info.descriptor.name.clone();
+                    s2n.insert(info.id, name.clone());
+                    for pid in info.descriptor.all_program_ids() {
+                        p2s.insert(pid.to_hex(), name.clone());
+                    }
+                }
+                (rx, p2s, s2n)
+            };
+
             loop {
-                match event_rx.recv().await {
-                    Ok(event) => {
-                        let line = event.to_string();
-                        let mut state = log_shared.lock().await;
-                        if let LogEvent::Started { ref listen_addr } = event {
-                            state.listen_addr = Some(listen_addr.clone());
-                        }
-                        match &event {
-                            LogEvent::PeerConnected(id) => {
-                                state
-                                    .peer_events
-                                    .push_back(crate::state::PeerEvent::Connected(id.clone()));
+                tokio::select! {
+                    result = event_rx.recv() => {
+                        match result {
+                            Ok(event) => {
+                                let line = event.to_string();
+                                let level = zode::LogLevel::from_log_line(&line);
+                                let service = match &event {
+                                    LogEvent::SectorAppendProcessed { program_id, .. }
+                                    | LogEvent::SectorReadLogProcessed { program_id, .. }
+                                    | LogEvent::GossipSectorReceived { program_id, .. } => {
+                                        program_to_service.get(program_id).cloned()
+                                    }
+                                    _ => None,
+                                };
+                                let entry = crate::state::LogEntry { line, level, service };
+                                let mut state = log_shared.lock().await;
+                                if let LogEvent::Started { ref listen_addr } = event {
+                                    state.listen_addr = Some(listen_addr.clone());
+                                }
+                                match &event {
+                                    LogEvent::PeerConnected(id) => {
+                                        state.peer_events.push_back(
+                                            crate::state::PeerEvent::Connected(id.clone()),
+                                        );
+                                    }
+                                    LogEvent::PeerDisconnected(id) => {
+                                        state.peer_events.push_back(
+                                            crate::state::PeerEvent::Disconnected(id.clone()),
+                                        );
+                                    }
+                                    LogEvent::PeerDiscovered(id) => {
+                                        state.peer_events.push_back(
+                                            crate::state::PeerEvent::Discovered(id.clone()),
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                                if state.log_entries.len() >= MAX_LOG_ENTRIES {
+                                    state.log_entries.pop_front();
+                                }
+                                state.log_entries.push_back(entry);
                             }
-                            LogEvent::PeerDisconnected(id) => {
-                                state
-                                    .peer_events
-                                    .push_back(crate::state::PeerEvent::Disconnected(id.clone()));
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                                let entry = crate::state::LogEntry {
+                                    line: format!("[WARN] lagged {n} events"),
+                                    level: zode::LogLevel::Normal,
+                                    service: None,
+                                };
+                                let mut state = log_shared.lock().await;
+                                state.log_entries.push_back(entry);
                             }
-                            LogEvent::PeerDiscovered(id) => {
-                                state
-                                    .peer_events
-                                    .push_back(crate::state::PeerEvent::Discovered(id.clone()));
-                            }
-                            _ => {}
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                         }
-                        if state.log_entries.len() >= MAX_LOG_ENTRIES {
-                            state.log_entries.pop_front();
-                        }
-                        state.log_entries.push_back(line);
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                        let mut state = log_shared.lock().await;
-                        state
-                            .log_entries
-                            .push_back(format!("[WARN] lagged {n} events"));
+                    result = svc_event_rx.recv() => {
+                        match result {
+                            Ok(svc_event) => {
+                                let svc_name = |id: &grid_service::ServiceId| -> String {
+                                    sid_to_name
+                                        .get(id)
+                                        .cloned()
+                                        .unwrap_or_else(|| format!("{}", id))
+                                };
+                                let (line, service_name) = match &svc_event {
+                                    grid_service::ServiceEvent::Started { service_id } => {
+                                        let name = svc_name(service_id);
+                                        (format!("[SVC] {name} started"), Some(name))
+                                    }
+                                    grid_service::ServiceEvent::Stopped { service_id } => {
+                                        let name = svc_name(service_id);
+                                        (format!("[SVC] {name} stopped"), Some(name))
+                                    }
+                                    grid_service::ServiceEvent::RequestHandled {
+                                        service_id,
+                                        path,
+                                        status,
+                                    } => {
+                                        let name = svc_name(service_id);
+                                        (
+                                            format!("[SVC] {name} {path} {status}"),
+                                            Some(name),
+                                        )
+                                    }
+                                };
+                                let entry = crate::state::LogEntry {
+                                    line,
+                                    level: zode::LogLevel::Normal,
+                                    service: service_name,
+                                };
+                                let mut state = log_shared.lock().await;
+                                if state.log_entries.len() >= MAX_LOG_ENTRIES {
+                                    state.log_entries.pop_front();
+                                }
+                                state.log_entries.push_back(entry);
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => {}
+                        }
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
         });
@@ -462,6 +686,7 @@ impl ZodeApp {
             self.identity_state = Default::default();
             AppPhase::Setup
         } else if self.profiles.len() == 1 {
+            self.unlock_focus_pending = true;
             AppPhase::Unlock {
                 profile_id: self.profiles[0].id.clone(),
             }
@@ -485,6 +710,7 @@ impl ZodeApp {
             .clone()
             .unwrap_or_else(|| self.profiles[0].id.clone());
         self.phase = AppPhase::Unlock { profile_id };
+        self.unlock_focus_pending = true;
     }
 
     fn handle_resize_edges(ctx: &egui::Context) -> bool {
@@ -546,8 +772,12 @@ impl ZodeApp {
             }
         }
         if let Some(ref status) = state.status {
-            self.visualization
-                .reconcile(&status.zode_id, &status.connected_peers, &status.peer_ips);
+            self.visualization.reconcile(
+                &status.zode_id,
+                &status.connected_peers,
+                &status.peer_ips,
+                &status.peer_last_activity,
+            );
         }
     }
 
@@ -653,8 +883,6 @@ impl ZodeApp {
         {
             self.lock_session();
         }
-
-        status_dot(ui, self.zode.is_some());
     }
 
     /// Drag from any point in the title bar (including over buttons) to move
@@ -726,6 +954,62 @@ impl ZodeApp {
     }
 
     fn render_central_panel(&mut self, ctx: &egui::Context, state: &crate::state::StateSnapshot) {
+        const DETAIL_PANEL_WIDTH: f32 = 202.0;
+
+        let has_detail = self.detail_selection.is_some();
+        let target_w = if has_detail && !self.detail_closing {
+            DETAIL_PANEL_WIDTH
+        } else {
+            0.0
+        };
+
+        let now = ctx.input(|i| i.time);
+        self.detail_panel_anim.set_target(target_w, now);
+
+        let anim_w = self.detail_panel_anim.value(now);
+        let animating = self.detail_panel_anim.animating(now);
+
+        if animating {
+            ctx.request_repaint();
+        }
+
+        if self.detail_closing && !animating {
+            self.detail_selection = None;
+            self.detail_closing = false;
+        }
+
+        if anim_w > 0.5 {
+            let detail_frame =
+                egui::Frame::default()
+                    .fill(colors::PANEL_BG)
+                    .inner_margin(egui::Margin {
+                        left: 0,
+                        right: spacing::MD as i8,
+                        top: spacing::MD as i8,
+                        bottom: spacing::MD as i8,
+                    });
+            egui::SidePanel::right("detail_panel")
+                .exact_width(anim_w)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(detail_frame)
+                .show(ctx, |ui| {
+                    let visible = ui.max_rect();
+                    let full_w = DETAIL_PANEL_WIDTH - spacing::MD;
+                    let content_rect = egui::Rect::from_min_max(
+                        egui::pos2(visible.right() - full_w, visible.top()),
+                        visible.right_bottom(),
+                    );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+                        crate::render_detail::render_detail(self, ui);
+                    });
+                });
+        }
+
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && has_detail && !self.detail_closing {
+            self.detail_closing = true;
+        }
+
         let central_frame = egui::Frame::default()
             .fill(colors::PANEL_BG)
             .inner_margin(spacing::MD);
@@ -750,6 +1034,9 @@ impl ZodeApp {
                     if let Some(ref mut il) = self.interlink_state {
                         il.focus_compose = true;
                     }
+                }
+                if self.tab != self.prev_tab && self.detail_selection.is_some() {
+                    self.detail_closing = true;
                 }
                 self.prev_tab = self.tab;
 
@@ -781,6 +1068,38 @@ impl ZodeApp {
             );
         }
     }
+
+    fn render_status_bar(&self, ctx: &egui::Context, peer_id: Option<&str>) {
+        let resp = egui::TopBottomPanel::bottom("status_bar")
+            .frame(status_bar_frame())
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let id_text = peer_id.unwrap_or("--");
+                    ui.label(
+                        egui::RichText::new(id_text)
+                            .monospace()
+                            .size(font_size::SMALL)
+                            .color(colors::TEXT_SECONDARY),
+                    );
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        status_dot(ui, self.zode.is_some());
+                        ui.label(
+                            egui::RichText::new(concat!("v", env!("BUILD_VERSION")))
+                                .monospace()
+                                .size(font_size::SMALL)
+                                .color(colors::TEXT_SECONDARY),
+                        );
+                    });
+                });
+            });
+
+        let rect = resp.response.rect;
+        ctx.layer_painter(egui::LayerId::background()).line_segment(
+            [rect.left_top(), rect.right_top()],
+            egui::Stroke::new(crate::components::tokens::STROKE_DEFAULT, colors::BORDER),
+        );
+    }
 }
 
 impl eframe::App for ZodeApp {
@@ -795,6 +1114,7 @@ impl eframe::App for ZodeApp {
         match self.phase.clone() {
             AppPhase::Setup => {
                 self.render_pre_auth_title_bar(ctx, maximized, on_resize_edge);
+                self.render_status_bar(ctx, None);
                 self.render_setup_screen(ctx);
                 Self::render_window_border(ctx, maximized);
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -802,6 +1122,7 @@ impl eframe::App for ZodeApp {
             }
             AppPhase::ProfileSelect => {
                 self.render_pre_auth_title_bar(ctx, maximized, on_resize_edge);
+                self.render_status_bar(ctx, None);
                 self.render_profile_select(ctx);
                 Self::render_window_border(ctx, maximized);
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -809,6 +1130,12 @@ impl eframe::App for ZodeApp {
             }
             AppPhase::Unlock { profile_id } => {
                 self.render_pre_auth_title_bar(ctx, maximized, on_resize_edge);
+                let peer_id = self
+                    .profiles
+                    .iter()
+                    .find(|p| p.id == profile_id)
+                    .map(|p| p.peer_id.as_str());
+                self.render_status_bar(ctx, peer_id);
                 self.render_unlock_screen(ctx, &profile_id);
                 Self::render_window_border(ctx, maximized);
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -824,6 +1151,8 @@ impl eframe::App for ZodeApp {
         self.sync_visualization(&state);
 
         self.render_title_bar(ctx, maximized, on_resize_edge);
+        let peer_id = state.status.as_ref().map(|s| s.zode_id.as_str());
+        self.render_status_bar(ctx, peer_id);
         self.render_central_panel(ctx, &state);
         Self::render_window_border(ctx, maximized);
 
@@ -949,6 +1278,7 @@ impl ZodeApp {
                             self.phase = AppPhase::Unlock {
                                 profile_id: p.id.clone(),
                             };
+                            self.unlock_focus_pending = true;
                         }
                         ui.add_space(spacing::SM);
                     }
@@ -981,8 +1311,9 @@ impl ZodeApp {
                         text_input_password(&mut self.unlock_password, 280.0)
                             .hint_text("Enter your password"),
                     );
-                    if self.unlock_password.is_empty() && !resp.has_focus() {
+                    if self.unlock_focus_pending {
                         resp.request_focus();
+                        self.unlock_focus_pending = false;
                     }
                     if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         do_unlock = true;
