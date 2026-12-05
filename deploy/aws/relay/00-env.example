@@ -32,5 +32,9 @@ EC2_SUBNET_ID=
 # Optional: existing SG; if empty script 02 creates one.
 EC2_SECURITY_GROUP_ID=
 
+# Required when script 02 creates the SG: the only address range allowed to
+# reach SSH (22/tcp), for example 203.0.113.7/32. 0.0.0.0/0 is refused.
+SSH_INGRESS_CIDR=
+
 # SSH key used by ssh/scp.
 SSH_PRIVATE_KEY=

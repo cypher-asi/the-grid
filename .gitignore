@@ -1,5 +1,15 @@
 /target/
 .cursor/
 .zode/
+.zode-*/
 zode-data*/
 zfs-zode-*/
+
+# Secrets, deploy state and build output must never be tracked.
+*.pem
+*.key
+*.log
+.env
+deploy/**/.keys/
+deploy/**/.state
+deploy/**/artifacts/
