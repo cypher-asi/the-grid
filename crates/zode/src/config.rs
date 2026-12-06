@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use grid_core::{ChannelMode, FieldSchema, ProgramId, ProofSystem, SectorId};
 use grid_net::NetworkConfig;
-use grid_programs_interlink::InterlinkDescriptor;
+use grid_programs_interlink::{ChannelKeyRecord, InterlinkDescriptor};
 use grid_programs_zid::ZidDescriptor;
 use grid_rpc::RpcConfig;
 use grid_service::ServiceId;
@@ -227,8 +227,9 @@ pub struct ProgramRules {
     pub write_policy: WritePolicy,
     /// Which channel modes are accepted.
     pub allowed_modes: AllowedModes,
-    /// Schema that public entries must match, if any.
-    pub schema: Option<FieldSchema>,
+    /// Schemas for public entries: a public entry must match at least one.
+    /// Empty means public entries are not schema-checked.
+    pub schemas: Vec<FieldSchema>,
     /// Shape proof required on encrypted entries, if any.
     pub proof_system: Option<ProofSystem>,
 }
@@ -240,7 +241,7 @@ impl Default for ProgramRules {
         Self {
             write_policy: WritePolicy::Authenticated,
             allowed_modes: AllowedModes::BOTH,
-            schema: None,
+            schemas: Vec::new(),
             proof_system: None,
         }
     }
@@ -251,7 +252,8 @@ impl Default for ProgramRules {
 /// - ZID v1: owner only, public records checked against the ZID schema.
 /// - ZID v2: owner only, encrypted.
 /// - Interlink v1 and v2: any authenticated writer, mode chosen per
-///   channel; public messages are checked against the Interlink schema and
+///   channel; public entries are messages or channel key records, each
+///   checked against its schema, and
 ///   encrypted v2 messages need a Groth16 shape proof.
 pub fn default_program_rules() -> HashMap<ProgramId, ProgramRules> {
     let mut rules = HashMap::new();
@@ -261,7 +263,7 @@ pub fn default_program_rules() -> HashMap<ProgramId, ProgramRules> {
             ProgramRules {
                 write_policy: WritePolicy::OwnerOnly,
                 allowed_modes: AllowedModes::PUBLIC_ONLY,
-                schema: Some(ZidDescriptor::field_schema()),
+                schemas: vec![ZidDescriptor::field_schema()],
                 proof_system: None,
             },
         );
@@ -272,7 +274,7 @@ pub fn default_program_rules() -> HashMap<ProgramId, ProgramRules> {
             ProgramRules {
                 write_policy: WritePolicy::OwnerOnly,
                 allowed_modes: AllowedModes::ENCRYPTED_ONLY,
-                schema: None,
+                schemas: Vec::new(),
                 proof_system: None,
             },
         );
@@ -287,7 +289,10 @@ pub fn default_program_rules() -> HashMap<ProgramId, ProgramRules> {
                 ProgramRules {
                     write_policy: WritePolicy::Authenticated,
                     allowed_modes: AllowedModes::BOTH,
-                    schema: Some(InterlinkDescriptor::field_schema()),
+                    schemas: vec![
+                        InterlinkDescriptor::field_schema(),
+                        ChannelKeyRecord::field_schema(),
+                    ],
                     proof_system,
                 },
             );

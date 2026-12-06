@@ -3,6 +3,7 @@
 //! append through each path (single append, batch append, gossip) and
 //! normalize the result so one table can cover every path.
 
+mod default_rules;
 mod kv;
 mod modes;
 mod owner;
@@ -151,7 +152,7 @@ fn chat_rules(modes: AllowedModes) -> ProgramRules {
     ProgramRules {
         write_policy: WritePolicy::Authenticated,
         allowed_modes: modes,
-        schema: Some(note_schema()),
+        schemas: vec![note_schema()],
         proof_system: None,
     }
 }

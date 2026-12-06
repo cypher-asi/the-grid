@@ -2809,10 +2809,13 @@ version = "0.2.0"
 dependencies = [
  "ciborium",
  "grid-core",
+ "grid-crypto",
  "grid-programs-zid",
  "serde",
  "serde_bytes",
  "sha2",
+ "thiserror 2.0.18",
+ "zid",
 ]
 
 [[package]]

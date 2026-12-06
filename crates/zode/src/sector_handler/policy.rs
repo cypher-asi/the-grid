@@ -216,7 +216,8 @@ fn check_owner(
     Ok(())
 }
 
-/// Public entries carry no shape proof and must match the program schema.
+/// Public entries carry no shape proof and must match one of the program's
+/// schemas.
 fn check_public_entry(
     candidate: &AppendCandidate<'_>,
     rules: &ProgramRules,
@@ -224,14 +225,17 @@ fn check_public_entry(
     if candidate.shape_proof.is_some() {
         return Err(GossipRejectReason::ProofNotAllowed);
     }
-    match &rules.schema {
-        Some(schema) => {
-            schema
-                .validate_cbor(candidate.entry)
-                .map_err(|e| GossipRejectReason::SchemaViolation {
-                    detail: e.to_string(),
-                })
+    let mut last_error = None;
+    for schema in &rules.schemas {
+        match schema.validate_cbor(candidate.entry) {
+            Ok(()) => return Ok(()),
+            Err(e) => last_error = Some(e),
         }
+    }
+    match last_error {
+        Some(e) => Err(GossipRejectReason::SchemaViolation {
+            detail: e.to_string(),
+        }),
         None => Ok(()),
     }
 }

@@ -14,7 +14,7 @@ fn zid_rules() -> ProgramRules {
     ProgramRules {
         write_policy: WritePolicy::OwnerOnly,
         allowed_modes: AllowedModes::PUBLIC_ONLY,
-        schema: Some(ZidDescriptor::field_schema()),
+        schemas: vec![ZidDescriptor::field_schema()],
         proof_system: None,
     }
 }
@@ -28,7 +28,7 @@ fn private_rules() -> ProgramRules {
     ProgramRules {
         write_policy: WritePolicy::OwnerOnly,
         allowed_modes: AllowedModes::ENCRYPTED_ONLY,
-        schema: None,
+        schemas: Vec::new(),
         proof_system: None,
     }
 }
