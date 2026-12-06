@@ -44,6 +44,7 @@ fn verify(
         program_id: program,
         sector_id: sector,
         entry: blob,
+        layout: None,
     };
     verifier().verify(&statement, proof).map(|_| ())
 }
@@ -255,7 +256,7 @@ fn malformed_padding_never_yields_a_valid_proof() {
         let blob = instance.sealed.to_bytes();
         let digest =
             grid_proof_stark::cipher::elements_to_bytes(&instance.public_values[PUB_DIGEST..]);
-        let config = stark_config(&fri, bucket).expect("config");
+        let config = stark_config(&fri, bucket, &[]).expect("config");
         let Ok(stark_proof) = prove_shape(&config, &air, instance) else {
             continue;
         };

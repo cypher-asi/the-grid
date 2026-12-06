@@ -310,6 +310,7 @@ fn chat_rules(modes: AllowedModes) -> ProgramRules {
         allowed_modes: modes,
         schemas: vec![note_schema()],
         proof_system: None,
+        layout: None,
     }
 }
 

@@ -14,14 +14,14 @@ pub const MAX_BATCH_ENTRIES: usize = 64;
 /// writer signature counted ([`SectorBatchAppendEntry::payload_bytes`]).
 ///
 /// 3.5 MiB leaves room for framing under the 4 MiB z2z `MAX_MESSAGE`. A
-/// STARK-proved entry costs about 260 KiB (proof, blob and writer), so about
-/// 13 proved entries fit in one batch.
+/// STARK-proved entry costs about 340 KiB (proof, blob and writer), so about
+/// 10 proved entries fit in one batch.
 pub const MAX_BATCH_PAYLOAD_BYTES: usize = 3584 * 1024;
 
 /// Largest accepted `ShapeProof::proof_bytes`, checked before the proof is
-/// decoded. The largest STARK shape proof measured is about 245 KiB; this
-/// allows about 30% on top for encoding variation.
-pub const MAX_SHAPE_PROOF_BYTES: usize = 320 * 1024;
+/// decoded. STARK shape proofs measure 320 to 326 KiB (p5-shape-b, with the
+/// range and layout columns); this allows about 23% on top.
+pub const MAX_SHAPE_PROOF_BYTES: usize = 400 * 1024;
 
 // ---------------------------------------------------------------------------
 // Newtype wrappers for ShapeProof hash fields

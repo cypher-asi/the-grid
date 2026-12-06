@@ -5,7 +5,7 @@
 //! The AIR is built from the bucket alone, never from the proof, and the
 //! proof's size is bounded before it is decoded.
 
-use grid_core::{MAX_SHAPE_PROOF_BYTES, ProofSystem, ShapeProof};
+use grid_core::{FixedLayout, MAX_SHAPE_PROOF_BYTES, ProofSystem, ShapeProof};
 use grid_proof::{ProofError, ProofVerifier, ShapeStatement, VerifiedSector};
 use subtle::ConstantTimeEq;
 
@@ -47,6 +47,13 @@ impl StarkShapeVerifier {
         proof: &ShapeProof,
     ) -> Result<(), ProofError> {
         check_claims(proof)?;
+        let schema_hash = statement.layout.map(FixedLayout::hash);
+        let expected: &[u8] = schema_hash.as_ref().map_or(&[], |h| h.as_slice());
+        if proof.schema_hash.as_ref() != expected {
+            return Err(format_error(
+                "schema hash does not match the program's layout".into(),
+            ));
+        }
         let (bucket, sealed) = parse_blob(statement.entry).map_err(malformed)?;
         if proof.size_bucket != bucket.nominal() {
             return Err(format_error(format!(
@@ -63,13 +70,16 @@ impl StarkShapeVerifier {
         }
         let stark_proof =
             decode_proof(&proof.proof_bytes).map_err(|e| format_error(e.to_string()))?;
-        let config = stark_config(&FriSettings::PRODUCTION, bucket).map_err(failed)?;
-        verify_shape(
-            &config,
-            self.air(bucket),
-            &stark_proof,
-            &ids.public_values(&digest),
-        )
+        let config = stark_config(&FriSettings::PRODUCTION, bucket, expected).map_err(failed)?;
+        let public_values = ids.public_values(&digest);
+        match statement.layout {
+            None => verify_shape(&config, self.air(bucket), &stark_proof, &public_values),
+            Some(layout) => {
+                let lh = log_height(bucket, &FriSettings::PRODUCTION);
+                let air = ShapeAir::with_layout(bucket, lh, layout).map_err(failed)?;
+                verify_shape(&config, &air, &stark_proof, &public_values)
+            }
+        }
         .map_err(failed)
     }
 }
@@ -98,11 +108,6 @@ fn check_claims(proof: &ShapeProof) -> Result<(), ProofError> {
             "proof of {} bytes exceeds {MAX_SHAPE_PROOF_BYTES}",
             proof.proof_bytes.len()
         )));
-    }
-    if !proof.schema_hash.is_empty() {
-        return Err(format_error(
-            "schema hash given, but the statement proves no schema".into(),
-        ));
     }
     Ok(())
 }

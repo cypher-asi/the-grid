@@ -75,6 +75,7 @@ mod tests {
             program_id: &program_id,
             sector_id: &sector_id,
             entry: b"entry",
+            layout: None,
         };
         let verified = registry()
             .verify(
@@ -100,6 +101,7 @@ mod tests {
             program_id: &program_id,
             sector_id: &sector_id,
             entry: b"entry",
+            layout: None,
         };
         let result = registry().verify(
             ProofSystem::Stark,
@@ -116,6 +118,7 @@ mod tests {
             program_id: &program_id,
             sector_id: &sector_id,
             entry: b"entry",
+            layout: None,
         };
         let registry = ProofVerifierRegistry::new();
         assert!(!registry.has_verifier(&ProofSystem::Stark));
@@ -135,6 +138,7 @@ mod tests {
             program_id: &program_id,
             sector_id: &sector_id,
             entry: b"x",
+            layout: None,
         };
         assert!(verifier
             .verify(&statement, &proof(ProofSystem::Stark, b"x"))

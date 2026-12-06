@@ -19,12 +19,14 @@ fn owner_handler(storage: &Arc<RocksStorage>) -> Handler {
         allowed_modes: AllowedModes::PUBLIC_ONLY,
         schemas: vec![ZidDescriptor::field_schema()],
         proof_system: None,
+        layout: None,
     };
     let private_rules = ProgramRules {
         write_policy: WritePolicy::OwnerOnly,
         allowed_modes: AllowedModes::ENCRYPTED_ONLY,
         schemas: Vec::new(),
         proof_system: None,
+        layout: None,
     };
     handler_with(
         storage,

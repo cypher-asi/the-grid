@@ -34,10 +34,10 @@ pub use identity::{
     IdentityBundle, IdentityInfo,
 };
 pub use sector::{
-    sector_append_encrypted, sector_append_public, sector_decrypt, sector_decrypt_and_verify,
-    sector_encrypt, sector_encrypt_and_prove, sector_log_length, sector_open_stark,
-    sector_read_log, sector_seal, sector_seal_and_prove, sector_verify_public, verify_writer,
-    SectorCiphertext, SignatureStatus,
+    interlink_seal_and_prove, sector_append_encrypted, sector_append_public, sector_decrypt,
+    sector_decrypt_and_verify, sector_encrypt, sector_encrypt_and_prove, sector_log_length,
+    sector_open_stark, sector_read_log, sector_seal, sector_seal_and_prove, sector_verify_public,
+    verify_writer, SectorCiphertext, SignatureStatus,
 };
 
 // Re-export frequently used types so callers don't need extra deps.

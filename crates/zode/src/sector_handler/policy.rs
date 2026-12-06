@@ -159,7 +159,7 @@ impl<S: SectorStore> SectorRequestHandler<S> {
                 Some(_) => Err(GossipRejectReason::ProofNotAllowed),
                 None => Ok(()),
             },
-            Some(required) => self.verify_shape_proof(candidate, required),
+            Some(required) => self.verify_shape_proof(candidate, required, rules),
         }
     }
 
@@ -169,6 +169,7 @@ impl<S: SectorStore> SectorRequestHandler<S> {
         &self,
         candidate: &AppendCandidate<'_>,
         required: ProofSystem,
+        rules: &ProgramRules,
     ) -> Result<(), GossipRejectReason> {
         let proof = candidate
             .shape_proof
@@ -177,6 +178,7 @@ impl<S: SectorStore> SectorRequestHandler<S> {
             program_id: candidate.program_id,
             sector_id: candidate.sector_id,
             entry: candidate.entry,
+            layout: rules.layout.as_ref(),
         };
         self.proof_registry
             .verify(required, &statement, proof)

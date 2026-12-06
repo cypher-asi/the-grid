@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use grid_core::{Cid, ProgramId, ProofSystem, SectorId, ShapeProof};
+use grid_core::{Cid, FixedLayout, ProgramId, ProofSystem, SectorId, ShapeProof};
 
 use crate::ProofError;
 
@@ -13,6 +13,9 @@ pub struct ShapeStatement<'a> {
     pub sector_id: &'a SectorId,
     /// The stored entry (the sealed ciphertext).
     pub entry: &'a [u8],
+    /// The record layout the program requires the plaintext to conform to,
+    /// from the program's rules; `None` proves no schema.
+    pub layout: Option<&'a FixedLayout>,
 }
 
 /// Returned on successful verification, naming what was verified.

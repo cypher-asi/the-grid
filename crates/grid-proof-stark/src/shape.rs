@@ -7,7 +7,10 @@
 //!   id is bound through `SHA-256("grid/stark-shape/sector-id/v1" || id)`
 //!   ([`sector_ids`]).
 
-use grid_core::{CiphertextHash, ProgramId, ProofSystem, SchemaHash, SectorId, ShapeProof};
+use grid_core::{
+    CiphertextHash, FieldValue, FixedLayout, ProgramId, ProofSystem, SchemaHash, SectorId,
+    ShapeProof,
+};
 use grid_crypto::SectorKey;
 use hkdf::Hkdf;
 use p3_field::PrimeCharacteristicRing;
@@ -102,23 +105,80 @@ pub fn seal_and_prove(
     sector_id: &SectorId,
 ) -> Result<(Vec<u8>, ShapeProof), StarkError> {
     let bucket = bucket_for(content)?;
-    let fri = FriSettings::PRODUCTION;
-    let air = ShapeAir::new(bucket, log_height(bucket, &fri))?;
+    let air = ShapeAir::new(bucket, log_height(bucket, &FriSettings::PRODUCTION))?;
+    prove_content(&air, content, key, &sector_ids(program_id, sector_id), &[])
+}
+
+/// Encode `values` in `layout`, encrypt the record and prove that the blob
+/// is its encryption and that the record conforms to the layout.
+///
+/// The smallest bucket the record fits is used. The proof's `schema_hash`
+/// is [`FixedLayout::hash`].
+pub fn seal_and_prove_record(
+    layout: &FixedLayout,
+    values: &[FieldValue],
+    key: &SectorKey,
+    program_id: &ProgramId,
+    sector_id: &SectorId,
+) -> Result<(Vec<u8>, ShapeProof), StarkError> {
+    let mut last_error = None;
+    for bucket in Bucket::ALL {
+        let encoded = layout
+            .plan(bucket.blocks())
+            .and_then(|plan| plan.encode(values));
+        match encoded {
+            Ok(content) => {
+                let lh = log_height(bucket, &FriSettings::PRODUCTION);
+                let air = ShapeAir::with_layout(bucket, lh, layout)?;
+                let ids = sector_ids(program_id, sector_id);
+                return prove_content(&air, &content, key, &ids, &layout.hash());
+            }
+            Err(e) => last_error = Some(e),
+        }
+    }
+    Err(StarkError::Layout(
+        last_error.map_or_else(|| "no bucket".into(), |e| e.to_string()),
+    ))
+}
+
+fn prove_content(
+    air: &ShapeAir,
+    content: &[u8],
+    key: &SectorKey,
+    ids: &SectorIds,
+    schema_hash: &[u8],
+) -> Result<(Vec<u8>, ShapeProof), StarkError> {
+    let bucket = air.bucket();
     let nonce = Nonce::random(&mut os_rng()?);
-    let ids = sector_ids(program_id, sector_id);
-    let instance = build_trace(&air, &ids, &expand_key(key)?, &nonce, content)?;
+    let instance = build_trace(air, ids, &expand_key(key)?, &nonce, content)?;
     let blob = instance.sealed.to_bytes();
     let digest = elements_to_bytes(&instance.public_values[PUB_DIGEST..]);
-    let config = stark_config(&fri, bucket)?;
-    let proof = prove_shape(&config, &air, instance)?;
+    let config = stark_config(&FriSettings::PRODUCTION, bucket, schema_hash)?;
+    let proof = prove_shape(&config, air, instance)?;
     let shape_proof = ShapeProof {
         proof_system: ProofSystem::Stark,
         ciphertext_hash: CiphertextHash(digest),
         proof_bytes: encode_proof(&proof)?,
-        schema_hash: SchemaHash(Vec::new()),
+        schema_hash: SchemaHash(schema_hash.to_vec()),
         size_bucket: bucket.nominal(),
     };
     Ok((blob, shape_proof))
+}
+
+/// Open a blob made by [`seal_and_prove_record`] and decode its record.
+pub fn open_record(
+    layout: &FixedLayout,
+    blob: &[u8],
+    key: &SectorKey,
+    program_id: &ProgramId,
+    sector_id: &SectorId,
+) -> Result<Vec<FieldValue>, StarkError> {
+    let (bucket, _) = parse_blob(blob)?;
+    let content = open(blob, key, program_id, sector_id)?;
+    layout
+        .plan(bucket.blocks())
+        .and_then(|plan| plan.decode(&content))
+        .map_err(|e| StarkError::Layout(e.to_string()))
 }
 
 /// Decrypt and authenticate a blob made by [`seal`] or [`seal_and_prove`],
