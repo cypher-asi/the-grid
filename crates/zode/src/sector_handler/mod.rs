@@ -226,20 +226,37 @@ impl<S: SectorStore> SectorRequestHandler<S> {
         let results = req
             .sector_ids
             .iter()
-            .map(|sid| match self.storage.log_length(&req.program_id, sid) {
-                Ok(length) => SectorLogLengthResult {
-                    length,
-                    error_code: None,
-                },
-                Err(e) => SectorLogLengthResult {
-                    length: 0,
-                    error_code: Some(storage_err_to_code(&e)),
-                },
-            })
+            .map(|sid| self.batch_log_length_one(&req.program_id, sid))
             .collect();
         SectorBatchLogLengthResponse {
             results,
             error_code: None,
+        }
+    }
+
+    /// One sector of a batch length query, under the same sector filter as
+    /// `LogLength` and `ReadLog`.
+    fn batch_log_length_one(
+        &self,
+        program_id: &ProgramId,
+        sector_id: &SectorId,
+    ) -> SectorLogLengthResult {
+        if !self.sector_allowed(sector_id) {
+            self.metrics.inc_policy_rejection();
+            return SectorLogLengthResult {
+                length: 0,
+                error_code: Some(ErrorCode::PolicyReject),
+            };
+        }
+        match self.storage.log_length(program_id, sector_id) {
+            Ok(length) => SectorLogLengthResult {
+                length,
+                error_code: None,
+            },
+            Err(e) => SectorLogLengthResult {
+                length: 0,
+                error_code: Some(storage_err_to_code(&e)),
+            },
         }
     }
 
