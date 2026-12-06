@@ -10,7 +10,7 @@ refer back to them.
 | 1 | Containment and guard rails | Done (see [Phase 1 record](#phase-1-record)) |
 | 2 | Close exploitable bugs | Done (see [Phase 2 record](#phase-2-record)) |
 | 3 | PQ identity and data crypto | Not started |
-| 4 | libz2z replaces libp2p | Not started |
+| 4 | z2z replaces libp2p | Not started |
 | 5 | Hash-based proofs replace Groth16 | Not started. The p5-stark-spike is done and landed (q4): see `docs/security/p5-stark-spike.md` and [Phase 5 decisions](#phase-5-decisions-settled-before-the-phase) |
 | 6 | Simplify, document, verify | Not started |
 
@@ -143,9 +143,11 @@ Done when:
 - A non-member cannot decrypt an encrypted Interlink channel.
 - Anyone can read a public one.
 
-### Phase 4: libz2z replaces libp2p
+### Phase 4: z2z replaces libp2p
 
-The new crate is `crates/libz2z`. Its rules:
+Naming: the user renamed "libz2z" to "z2z" (crate `crates/z2z`); every reference in this plan uses the new name.
+
+The new crate is `crates/z2z`. Its rules:
 - A module exists only if `crates/grid-net` or `crates/grid-relayd` calls it.
 - It depends on no `grid-*` crate and not on zid. Signing goes through a small `Signer` trait;
   verification uses ml-dsa directly.
@@ -174,7 +176,7 @@ Not built: QUIC, WebSocket, WebRTC, DHT, mDNS, AutoNAT, hole punching, UPnP, Gos
 scoring, protocol negotiation, and generic behaviour composition.
 
 Channels:
-- A channel has a name and a mode, and its id is a hash of both. libz2z never encrypts channel
+- A channel has a name and a mode, and its id is a hash of both. z2z never encrypts channel
   content.
 - Every message is a signed envelope: suite id, channel id, mode, sender node id, timestamp,
   body, and an ML-DSA-87 signature over all of it.
@@ -195,7 +197,7 @@ API shape: `Node::start(config, signer).await?`, `node.dial(addr)?`,
 `request(peer, PROTO_SECTOR, bytes)`, `respond(channel, bytes)` and `next_event().await`. It is
 sized to the 13 `NetworkService` methods used today.
 
-- **p4-z2z-spec:** write `docs/spec/v0.3.0/libz2z.md` before any code. The handshake:
+- **p4-z2z-spec:** write `docs/spec/v0.3.0/z2z.md` before any code. The handshake:
   1. I to R: Hello (suite id, nonce, ephemeral ML-KEM-1024 key).
   2. R to I: KEM ciphertext and nonce.
   3. R to I: the encrypted node ML-DSA-87 key and a transcript signature.
@@ -225,13 +227,13 @@ sized to the 13 `NetworkService` methods used today.
 - **p4-node-identity:** a machine ML-DSA key replaces the libp2p keypair in the vault and in
   `NodeIdentity`. Zephyr proposals, votes and certificates are signed with it, domain-separated.
   This must land together with the transport.
-- **p4-relayd:** `crates/grid-relayd/src/main.rs` becomes a thin binary over the libz2z relay
+- **p4-relayd:** `crates/grid-relayd/src/main.rs` becomes a thin binary over the z2z relay
   server. Peers handshake through the relay, so it sees only ciphertext. Update the deploy
   scripts.
 
 Done when:
 - libp2p, ed25519-dalek, x25519-dalek, snow, rustls and ring are gone from `Cargo.lock`.
-- libz2z builds and passes its tests with no `grid-*` or zid dependency.
+- z2z builds and passes its tests with no `grid-*` or zid dependency.
 - Two nodes sync a sector directly and via the relay, on both encrypted and public channels.
 - Handshake tamper tests fail closed.
 - Channel messages with an invalid signature are never delivered or forwarded.
@@ -251,7 +253,7 @@ Done when:
     - the padding is well formed.
   - The same change deletes the BN254 Poseidon module and the arkworks dependencies.
   - Raise the proof and message size limits in `crates/grid-core/src/sector_protocol.rs` and in
-    libz2z to match the measured sizes.
+    z2z to match the measured sizes.
 - **p5-shape-b:** schema conformance of the plaintext fields. This milestone carries the most
   design uncertainty.
 - **p5-zephyr-spend:** the spend proof moves to the same backend, with real Poseidon2
@@ -273,13 +275,13 @@ Done when:
 - **p6-gates:**
   - The ban list becomes a hard CI failure (drop `-W banned`), and `cargo tree` confirms that no
     elliptic-curve crate is linked.
-  - Fuzz the libz2z handshake, record, message and channel envelope decoders, and the grid-net
+  - Fuzz the z2z handshake, record, message and channel envelope decoders, and the grid-net
     CBOR decoders.
   - Add negative proof tests and authorization tests for every request type.
   - Add a multi-node flood test: honest traffic gets through while one peer floods valid and
     invalid messages.
 - **p6-review:** assemble the specs, the threat model and the test evidence for an independent
-  review of libz2z and the proof statements.
+  review of z2z and the proof statements.
 
 Done when CI fails on any banned crate, `cargo machete` is clean and the review package is
 assembled.
@@ -291,7 +293,7 @@ assembled.
 - The relay is kept, as a minimal forwarder.
 - Bootstrap plus peer exchange instead of a DHT.
 - Flood gossip instead of GossipSub.
-- libz2z lives in this workspace at `crates/libz2z`, with no GRID dependencies.
+- z2z lives in this workspace at `crates/z2z`, with no GRID dependencies.
 - grid-net is kept as a thin typed adapter.
 - The channel sender proof is separate from the GRID writer signature. That makes two ML-DSA-87
   signatures per append, about 9 KB.
@@ -301,7 +303,7 @@ assembled.
 
 ## Risks
 
-- libz2z is new, unreviewed protocol code and needs an outside review.
+- z2z is new, unreviewed protocol code and needs an outside review.
 - The library may grow; the rule that a module exists only if it is called limits this.
 - Identities are free. Only per-connection limits apply; write grants or proof of work are the
   next step.
