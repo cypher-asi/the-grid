@@ -32,9 +32,11 @@ pub use identity::{
     IdentityBundle, IdentityInfo,
 };
 pub use sector::{
-    sector_append, sector_append_with_proof, sector_decrypt, sector_decrypt_and_verify,
-    sector_decrypt_poseidon, sector_encrypt, sector_encrypt_and_prove, sector_log_length,
-    sector_read_log, SignatureStatus,
+    encrypted_append_request, public_append_request, sector_append_encrypted, sector_append_public,
+    sector_decrypt, sector_decrypt_and_verify, sector_decrypt_poseidon, sector_encrypt,
+    sector_encrypt_and_prove, sector_log_length, sector_read_log, sector_verify_public,
+    sign_encrypted_entry, verify_writer, AppendSigner, ChannelMode, SectorCiphertext,
+    SignatureStatus, WriterSignature,
 };
 
 // Re-export frequently used types so callers don't need extra deps.

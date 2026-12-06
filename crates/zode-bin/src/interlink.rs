@@ -3,14 +3,15 @@ use std::sync::Arc;
 
 use eframe::egui;
 use grid_core::{
-    GossipSectorAppend, ProgramId, SectorId, SectorLogLengthRequest, SectorReadLogRequest,
-    SectorRequest, SectorResponse, ShapeProof,
+    ChannelMode, ProgramId, SectorId, SectorLogLengthRequest, SectorReadLogRequest, SectorRequest,
+    SectorResponse, ShapeProof,
 };
 use grid_crypto::SectorKey;
 use grid_programs_interlink::interlink::{
     ChannelId, InterlinkDescriptor, ZMessage, TEST_CHANNEL_ID,
 };
 use grid_proof_groth16::Groth16ShapeProver;
+use grid_sdk::SectorCiphertext;
 use grid_storage::SectorStore;
 use hkdf::Hkdf;
 use sha2::Sha256;
@@ -23,6 +24,7 @@ use crate::components::{
     verified_icon,
 };
 use crate::helpers::{day_index, format_day_label, format_timestamp_ms, shorten_zid};
+use crate::interlink_auth::{decrypt_stored, publish_gossip, store_fetched, SignedAppend};
 use crate::state::{DisplayMessage, InterlinkState, InterlinkUpdate, SignatureStatus};
 
 fn derive_test_sector_key() -> SectorKey {
@@ -70,7 +72,7 @@ impl ZodeApp {
                 return;
             }
         };
-        let sector_id = channel_id.sector_id();
+        let sector_id = channel_id.sector_id(ChannelMode::Encrypted);
 
         let (update_tx, update_rx) = tokio::sync::mpsc::channel::<InterlinkUpdate>(16);
         let (refresh_tx, refresh_rx) = tokio::sync::mpsc::channel::<()>(4);
@@ -242,7 +244,6 @@ impl ZodeApp {
             }
             return;
         };
-        let storage = Arc::clone(zode.storage());
         let Some(il) = self.interlink_state.as_mut() else {
             return;
         };
@@ -274,7 +275,7 @@ impl ZodeApp {
 
         match encrypt_message(&msg, sector_key, program_id, sector_id, prover) {
             Ok((ciphertext, proof)) => {
-                do_append(il, &storage, zode, ciphertext, Some(proof));
+                do_append(il, zode, ciphertext, Some(proof));
             }
             Err(e) => {
                 il.error = Some(e);
@@ -283,40 +284,36 @@ impl ZodeApp {
     }
 }
 
+/// Sign, store and gossip one encrypted entry.
 fn do_append(
     il: &mut InterlinkState,
-    storage: &Arc<grid_storage::RocksStorage>,
     zode: &Arc<zode::Zode>,
-    ciphertext: Vec<u8>,
+    ciphertext: SectorCiphertext,
     shape_proof: Option<ShapeProof>,
 ) {
-    let (Some(ref program_id), Some(ref sector_id)) = (&il.program_id, &il.sector_id) else {
+    let (Some(program_id), Some(ref sector_id), Some(ref signer)) =
+        (il.program_id, &il.sector_id, &il.signing_keypair)
+    else {
         il.error = Some("Interlink not fully initialized".into());
         return;
     };
-    match storage.append(program_id, sector_id, &ciphertext) {
-        Ok(index) => {
-            if let Some(ref proof) = shape_proof {
-                if let Ok(proof_bytes) = encode_proof_cbor(proof) {
-                    let _ = storage.store_proof(program_id, sector_id, index, &proof_bytes);
-                }
-            }
+    let stored = SignedAppend::sign(
+        signer,
+        program_id,
+        sector_id.clone(),
+        ciphertext,
+        shape_proof,
+    )
+    .and_then(|append| Ok((append.store(zode.storage().as_ref())?, append)));
+    match stored {
+        Ok((index, append)) => {
             il.error = None;
-            broadcast_gossip(
-                zode,
-                *program_id,
-                sector_id.clone(),
-                index,
-                ciphertext,
-                shape_proof,
-            );
+            publish_gossip(zode, &append.into_gossip(index));
             if let Some(ref tx) = il.refresh_tx {
                 let _ = tx.try_send(());
             }
         }
-        Err(e) => {
-            il.error = Some(format!("Sector append failed: {e}"));
-        }
+        Err(e) => il.error = Some(e),
     }
 }
 
@@ -352,7 +349,7 @@ fn encrypt_message(
     program_id: &ProgramId,
     sector_id: &SectorId,
     prover: &Groth16ShapeProver,
-) -> Result<(Vec<u8>, ShapeProof), String> {
+) -> Result<(SectorCiphertext, ShapeProof), String> {
     let plaintext = msg
         .encode_canonical()
         .map_err(|e| format!("Encode failed: {e}"))?;
@@ -415,8 +412,15 @@ fn read_and_decrypt_range(
         }
         // INVARIANT: `indexed` is non-empty (checked above).
         let next = indexed.last().expect("non-empty").0 + 1;
-        for (_, ct) in &indexed {
-            if let Ok(msg) = decrypt_one(ct, sector_key, program_id, sector_id) {
+        for (index, ct) in &indexed {
+            if let Ok(msg) = decrypt_stored(
+                storage.as_ref(),
+                sector_key,
+                program_id,
+                sector_id,
+                *index,
+                ct,
+            ) {
                 let h = msg.dedup_hash();
                 if seen.insert(h) {
                     messages.push(msg);
@@ -456,8 +460,7 @@ async fn poll_new_entries(
     }
     // INVARIANT: `indexed` is non-empty (checked above).
     let new_len = indexed.last().expect("non-empty").0 + 1;
-    let entries: Vec<Vec<u8>> = indexed.into_iter().map(|(_, v)| v).collect();
-    let upd = decrypt_entries(entries, sector_key, program_id, sector_id);
+    let upd = decrypt_entries(storage, &indexed, sector_key, program_id, sector_id);
     if update_tx.send(upd).await.is_err() {
         return new_len;
     }
@@ -514,34 +517,39 @@ async fn interlink_catchup(
             from_index: cursor,
             max_entries: BATCH_SIZE,
         });
-        let entries = match zode.sector_request(&peer, read_request).await? {
-            SectorResponse::ReadLog(r) if r.error_code.is_none() => r.entries,
+        let response = match zode.sector_request(&peer, read_request).await? {
+            SectorResponse::ReadLog(r) if r.error_code.is_none() => r,
             _ => break,
         };
-        if entries.is_empty() {
+        if response.entries.is_empty() {
             break;
         }
-        for (i, entry) in entries.iter().enumerate() {
-            let idx = cursor + i as u64;
-            let _ = storage.insert_at(&program_id, sector_id, idx, entry);
-            stored += 1;
-        }
-        cursor += entries.len() as u64;
+        let read = store_fetched(storage.as_ref(), &program_id, sector_id, cursor, &response);
+        stored += read;
+        cursor += read;
     }
 
     Ok(stored)
 }
 
 fn decrypt_entries(
-    entries: Vec<Vec<u8>>,
+    storage: &Arc<grid_storage::RocksStorage>,
+    indexed: &[(u64, Vec<u8>)],
     sector_key: &SectorKey,
     program_id: &ProgramId,
     sector_id: &SectorId,
 ) -> InterlinkUpdate {
     let mut display: Vec<DisplayMessage> = Vec::new();
     let mut first_error: Option<String> = None;
-    for ct in &entries {
-        match decrypt_one(ct, sector_key, program_id, sector_id) {
+    for (index, ct) in indexed {
+        match decrypt_stored(
+            storage.as_ref(),
+            sector_key,
+            program_id,
+            sector_id,
+            *index,
+            ct,
+        ) {
             Ok(msg) => display.push(msg),
             Err(e) if first_error.is_none() => first_error = Some(e),
             Err(_) => {}
@@ -551,53 +559,6 @@ fn decrypt_entries(
         new_messages: display,
         error: first_error,
         prepend_earliest: None,
-    }
-}
-
-fn decrypt_one(
-    ciphertext: &[u8],
-    sector_key: &SectorKey,
-    program_id: &ProgramId,
-    sector_id: &SectorId,
-) -> Result<DisplayMessage, String> {
-    let plaintext =
-        grid_sdk::sector_decrypt_poseidon(ciphertext, sector_key, program_id, sector_id)
-            .map_err(|e| format!("Decrypt: {e}"))?;
-    let msg = ZMessage::decode_canonical(&plaintext).map_err(|e| format!("Decode: {e}"))?;
-    // p3-write-auth: the ML-DSA-87 writer signature on the append replaces
-    // the inner message signature; until it is checked there is nothing to
-    // verify here.
-    let sig_status = SignatureStatus::None;
-    Ok(DisplayMessage {
-        sender: msg.sender_did,
-        content: msg.content,
-        timestamp_ms: msg.timestamp_ms,
-        signature_status: sig_status,
-    })
-}
-
-// ---------------------------------------------------------------------------
-// Gossip broadcast
-// ---------------------------------------------------------------------------
-
-fn broadcast_gossip(
-    zode: &Arc<zode::Zode>,
-    program_id: ProgramId,
-    sector_id: SectorId,
-    index: u64,
-    ciphertext: Vec<u8>,
-    shape_proof: Option<ShapeProof>,
-) {
-    let gossip = GossipSectorAppend {
-        program_id,
-        sector_id,
-        index,
-        payload: ciphertext,
-        shape_proof,
-    };
-    let topic = grid_core::program_topic(&gossip.program_id);
-    if let Ok(data) = grid_core::encode_canonical(&gossip) {
-        zode.publish(topic, data);
     }
 }
 
@@ -618,12 +579,6 @@ fn load_or_generate_prover(data_dir: &str) -> Result<Box<Groth16ShapeProver>, St
         .map_err(|e| format!("failed to load proving keys: {e}"))?;
     info!("loaded Groth16 proving keys");
     Ok(Box::new(prover))
-}
-
-fn encode_proof_cbor(proof: &ShapeProof) -> Result<Vec<u8>, String> {
-    let mut buf = Vec::new();
-    ciborium::into_writer(proof, &mut buf).map_err(|e| format!("CBOR encode proof: {e}"))?;
-    Ok(buf)
 }
 
 // ---------------------------------------------------------------------------

@@ -240,6 +240,68 @@ mod tests {
         }
     }
 
+    /// Answers an append with `ok` only when it carries a writer, the way
+    /// the zode treats every RPC append (Remote origin).
+    struct WriterCheckingHandler;
+
+    impl SectorDispatch for WriterCheckingHandler {
+        fn dispatch(&self, req: &SectorRequest) -> SectorResponse {
+            let SectorRequest::Append(append) = req else {
+                unimplemented!("WriterCheckingHandler: unsupported request");
+            };
+            let ok = append.writer.is_some() && append.mode == grid_core::ChannelMode::Public;
+            SectorResponse::Append(grid_core::SectorAppendResponse {
+                ok,
+                index: ok.then_some(0),
+                error_code: (!ok).then_some(grid_core::ErrorCode::WriterUnauthorized),
+            })
+        }
+    }
+
+    fn append_params(mode: Option<u8>, with_writer: bool) -> Value {
+        let mut params = serde_json::json!({
+            "program_id": vec![1u8; 32],
+            "sector_id": [2, 3, 4],
+            "entry": [5, 6],
+        });
+        if let Some(mode) = mode {
+            params["mode"] = mode.into();
+        }
+        if with_writer {
+            params["writer"] = serde_json::json!({"key": [7, 8], "signature": [9]});
+        }
+        params
+    }
+
+    #[test]
+    fn append_passes_mode_and_writer_to_the_handler() {
+        let req = make_request("2.0", "sector.append", append_params(Some(2), true));
+        let resp = dispatch(&WriterCheckingHandler, None, &req);
+        assert!(resp.error.is_none(), "unexpected error: {:?}", resp.error);
+        let result = resp.result.as_ref().unwrap();
+        assert_eq!(result["Append"]["ok"], true);
+
+        let req = make_request("2.0", "sector.append", append_params(Some(2), false));
+        let resp = dispatch(&WriterCheckingHandler, None, &req);
+        let result = resp.result.as_ref().unwrap();
+        assert_eq!(result["Append"]["ok"], false);
+        assert_eq!(result["Append"]["error_code"], "WriterUnauthorized");
+    }
+
+    #[test]
+    fn append_without_a_valid_mode_is_invalid_params() {
+        for mode in [None, Some(0), Some(3)] {
+            let req = make_request("2.0", "sector.append", append_params(mode, true));
+            let resp = dispatch(&WriterCheckingHandler, None, &req);
+            assert!(resp.result.is_none(), "{mode:?}");
+            assert_eq!(
+                resp.error.as_ref().unwrap().code,
+                INVALID_PARAMS,
+                "{mode:?}"
+            );
+        }
+    }
+
     struct MockNodeStatus;
 
     impl NodeStatus for MockNodeStatus {

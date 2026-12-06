@@ -41,8 +41,19 @@ pub struct StoreRequest {
 - **What is signed:** canonical CBOR encoding of `(program_id, cid, optional head hash, timestamp)` — prevents replay and binds the signature to the content.
 - **Signature format:** `Signature` from `zid`: an algorithm id byte (1 = ML-DSA-87) followed by the 4,627-byte ML-DSA-87 signature, via `Signature::to_bytes()`/`from_bytes()`. Within CBOR protocol messages it is a CBOR byte string. There is no classical signature and no fallback.
 - **Verification:** Zodes verify via `MachinePublicKey::verify(msg, sig)` (ML-DSA-87). `machine_did` is a `did:zid:` fingerprint, so it names the key but does not contain it; the verifier needs the full `MachinePublicKey` and checks that its fingerprint matches the DID (see [10-crypto](10-crypto.md) for DID encoding).
-- **Message authenticity:** Interlink and ZID payloads carry no inner signature (an ML-DSA-87 signature does not fit their 4 KB proof bucket). Every sector append, direct or gossiped, carries the ML-DSA-87 writer signature outside the ciphertext instead (PQ Phase 3, p3-write-auth).
+- **Message authenticity:** Interlink and ZID payloads carry no inner signature (an ML-DSA-87 signature does not fit their 4 KB proof bucket). Every sector append, direct or gossiped, carries the ML-DSA-87 writer signature outside the ciphertext instead; see [Sector append authentication](#sector-append-authentication).
 - **Wire cost:** a signature adds about 4.6 KB per signed message; a signed key-envelope entry (suite 1) adds about 6.3 KB per recipient. The sector ciphertext itself is typically much larger.
+
+### Sector append authentication
+
+Sector appends (`/grid/sector/2.0.0`, RPC `sector.append` / `sector.batchAppend`, and `GossipSectorAppend`) carry `mode: ChannelMode` (`Encrypted = 1`, `Public = 2`) and `writer: Option<WriterSignature>` (`key`: encoded `IdentityVerifyingKey`, `signature`: encoded `Signature`). Full rules in [16-sector-append-protocol](16-sector-append-protocol.md) sections 3.6 and 3.7.
+
+- **Signed bytes:** `b"grid:append:v1" || program_id (32) || mode (1) || u64 BE len || sector_id || u64 BE len || entry`. The signature cannot move to another program, sector, mode or entry.
+- **Required on every remote append:** network requests, RPC calls and gossip. A missing, malformed or invalid writer is rejected with `ErrorCode::WriterUnauthorized` (gossip is dropped). Only in-process service appends (`Local` origin) may omit it, until the node gets its own ML-DSA key in Phase 4.
+- **Check order:** access, size, mode, writer, write policy, then the shape proof (encrypted) or the field schema (public), then quota.
+- **Write policies:** `OwnerOnly` (ZID): the sector id must be `sector_id_for_owner(writer_did) = SHA-256("did/" || writer_did)`, where `writer_did` is the fingerprint DID of the writer key. `Authenticated` (Interlink and the default): any writer whose signature verifies, subject to the program quota.
+- **Error codes:** `PolicyReject` (mode not allowed, program or sector not served), `WriterUnauthorized` (writer missing or invalid, or refused by the policy), `InvalidPayload` (too large, schema violation, proof on a public entry), `ProofInvalid`, `StorageFull` (quota).
+- **Reads:** `SectorReadLogResponse.writers` is parallel to `entries` (empty when no entry has a writer). Readers verify each writer and compare its DID with the sender named inside the message.
 
 ### StoreResponse
 
