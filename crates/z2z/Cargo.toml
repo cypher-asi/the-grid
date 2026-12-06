@@ -9,6 +9,10 @@ license = "MIT"
 [lib]
 name = "z2z"
 
+[features]
+# Run a relay server (protocol 0x0004).
+relay-server = []
+
 [dependencies]
 # Pinned exactly, same versions and features as crates/zid.
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }

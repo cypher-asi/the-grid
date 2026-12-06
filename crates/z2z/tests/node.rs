@@ -219,7 +219,7 @@ async fn simultaneous_dials_keep_one_connection() {
 }
 
 #[tokio::test]
-async fn relayed_dial_is_unsupported_and_disconnect_works() {
+async fn relayed_dial_through_itself_is_refused_and_disconnect_works() {
     let (a, b) = (node(1).await, node(2).await);
     let relayed = Addr::Relayed {
         target: b.node_id(),
@@ -227,7 +227,7 @@ async fn relayed_dial_is_unsupported_and_disconnect_works() {
         host: Host::Ip(LOOPBACK),
         port: 1,
     };
-    assert!(matches!(a.dial(&relayed).await, Err(Error::Unsupported(_))));
+    assert!(matches!(a.dial(&relayed).await, Err(Error::Config(_))));
     connect(&a, &b).await;
     assert!(a.disconnect(&b.node_id()));
     let an = a.node_id();

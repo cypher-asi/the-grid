@@ -54,7 +54,9 @@ pub(super) fn admit(shared: &Arc<Shared>, conn: Connection, outbound: bool) -> R
     if peer == shared.local {
         return Err(Error::Protocol("connected to this node itself"));
     }
-    if shared.is_banned(&peer, Some(conn.remote_addr().ip())) {
+    // A relayed connection's address is the relay's: not the peer's IP.
+    let ip = conn.relay().is_none().then(|| conn.remote_addr().ip());
+    if shared.is_banned(&peer, ip) {
         return Err(Error::Banned(peer));
     }
     let id = shared.next_conn_id.fetch_add(1, Ordering::Relaxed);
@@ -162,8 +164,20 @@ async fn run(shared: Arc<Shared>, handle: ConnHandle, io: ConnIo) {
             Arc::clone(&handle),
             inbound.channel,
         ));
+        set.spawn(crate::peers::serve(
+            Arc::clone(&shared),
+            Arc::clone(&handle),
+            inbound.peers,
+        ));
+        set.spawn(crate::relay::serve(
+            Arc::clone(&shared),
+            Arc::clone(&handle),
+            inbound.relay,
+        ));
+        crate::peers::on_connected(&shared, &handle);
         conn::supervise(set, &handle).await;
     }
     handle.reqres.fail_all();
+    crate::relay::on_conn_closed(&shared, &handle);
     announce_disconnected(&shared, &handle).await;
 }

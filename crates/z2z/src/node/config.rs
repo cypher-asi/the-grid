@@ -10,6 +10,48 @@ use crate::clock::{Clock, SystemClock};
 use crate::error::Error;
 use crate::limits::RateLimit;
 use crate::tcp::TcpConfig;
+use crate::addr::Addr;
+use crate::peers::store::{Backoff, MAX_PEER_RECORDS};
+use crate::relay::RelayConfig;
+
+/// Most bootstrap addresses.
+pub const MAX_BOOTSTRAP: usize = 64;
+
+/// Peer discovery and dialing.
+#[derive(Clone, Debug)]
+pub struct PeersConfig {
+    /// Addresses dialed while below `target_peers` (at most
+    /// [`MAX_BOOTSTRAP`]). Empty by default: there is no built-in bootstrap.
+    pub bootstrap: Vec<Addr>,
+    /// Connections the node keeps by dialing bootstrap and stored peers
+    /// (0 disables automatic dialing).
+    pub target_peers: usize,
+    /// Addresses advertised in this node's peer record. Empty: the bound
+    /// listen addresses (unspecified ones skipped).
+    pub advertise: Vec<SocketAddr>,
+    /// Dial loopback, private and link-local addresses learned from peers.
+    pub allow_private_addrs: bool,
+    /// Peer records stored (spec: 1,024).
+    pub store_capacity: usize,
+    /// Dial backoff (spec: exponential, capped at 10 min).
+    pub backoff: Backoff,
+    /// How often the node checks whether to dial more peers.
+    pub maintain_interval: Duration,
+}
+
+impl Default for PeersConfig {
+    fn default() -> Self {
+        Self {
+            bootstrap: Vec::new(),
+            target_peers: 8,
+            advertise: Vec::new(),
+            allow_private_addrs: false,
+            store_capacity: MAX_PEER_RECORDS,
+            backoff: Backoff::default(),
+            maintain_interval: Duration::from_secs(5),
+        }
+    }
+}
 
 /// Most listen addresses per node.
 pub const MAX_LISTEN_ADDRS: usize = 8;
@@ -111,6 +153,10 @@ pub struct NodeConfig {
     pub max_bans: usize,
     /// How long a ban lasts (spec: 10 min).
     pub ban_duration: Duration,
+    /// Peer exchange, the peer store and automatic dialing.
+    pub peers: PeersConfig,
+    /// Relay client (and, with the `relay-server` feature, server) limits.
+    pub relay: RelayConfig,
 }
 
 impl Default for NodeConfig {
@@ -137,6 +183,8 @@ impl Default for NodeConfig {
             clock: Arc::new(SystemClock),
             max_bans: 4096,
             ban_duration: Duration::from_secs(10 * 60),
+            peers: PeersConfig::default(),
+            relay: RelayConfig::default(),
         }
     }
 }
@@ -181,7 +229,19 @@ impl NodeConfig {
         if c.max_body > crate::MAX_MESSAGE - 1 - crate::channel::envelope::OVERHEAD {
             return Err(Error::Config("channel body limit exceeds MAX_MESSAGE"));
         }
-        Ok(())
+        let p = &self.peers;
+        if p.bootstrap.len() > MAX_BOOTSTRAP
+            || p.advertise.len() > crate::peers::record::MAX_RECORD_ADDRS
+            || p.store_capacity == 0
+            || p.store_capacity > 65_536
+        {
+            return Err(Error::Config("peer store, bootstrap or advertise bounds"));
+        }
+        if p.maintain_interval.is_zero() || p.backoff.base.is_zero() || p.backoff.max < p.backoff.base
+        {
+            return Err(Error::Config("peer maintenance interval and backoff must be positive"));
+        }
+        self.relay.validate()
     }
 }
 
@@ -195,6 +255,8 @@ impl fmt::Debug for NodeConfig {
             .field("request_timeout", &self.request_timeout)
             .field("channel", &self.channel)
             .field("policy", &self.policy.is_some())
+            .field("peers", &self.peers)
+            .field("relay", &self.relay)
             .finish_non_exhaustive()
     }
 }
