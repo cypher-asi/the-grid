@@ -61,7 +61,7 @@ impl NetworkVisualization {
     }
 
     fn paint_edges(&self, painter: &egui::Painter, center: egui::Pos2) {
-        let stroke = egui::Stroke::new(1.5, colors::VIZ_EDGE);
+        let stroke = egui::Stroke::new(1.5_f32, colors::VIZ_EDGE);
         for &[a, b] in &self.edges {
             let p1 = self.world_to_screen(self.nodes[a].pos, center);
             let p2 = self.world_to_screen(self.nodes[b].pos, center);
@@ -92,7 +92,7 @@ impl NetworkVisualization {
             }
             if node.is_local {
                 painter.circle_filled(sp, r, egui::Color32::BLACK);
-                painter.circle_stroke(sp, r, egui::Stroke::new(2.0, egui::Color32::WHITE));
+                painter.circle_stroke(sp, r, egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
             } else {
                 painter.circle_filled(sp, r, color);
             }
@@ -238,7 +238,7 @@ impl NetworkVisualization {
         painter.rect_stroke(
             panel_rect,
             4.0,
-            egui::Stroke::new(1.0, colors::BORDER_DIM),
+            egui::Stroke::new(1.0_f32, colors::BORDER_DIM),
             egui::StrokeKind::Outside,
         );
 
@@ -380,7 +380,7 @@ fn paint_vertical_lines(painter: &egui::Painter, g: &GridParams) {
                 let t = g.fade((prev + gy) * 0.5);
                 painter.line_segment(
                     [egui::pos2(x, prev), egui::pos2(x, gy)],
-                    egui::Stroke::new(1.0, faded_color(colors::VIZ_GRID_LINE, t)),
+                    egui::Stroke::new(1.0_f32, faded_color(colors::VIZ_GRID_LINE, t)),
                 );
                 prev = gy;
             }
@@ -388,7 +388,7 @@ fn paint_vertical_lines(painter: &egui::Painter, g: &GridParams) {
                 let t = g.fade((prev + g.bottom) * 0.5);
                 painter.line_segment(
                     [egui::pos2(x, prev), egui::pos2(x, g.bottom)],
-                    egui::Stroke::new(1.0, faded_color(colors::VIZ_GRID_LINE, t)),
+                    egui::Stroke::new(1.0_f32, faded_color(colors::VIZ_GRID_LINE, t)),
                 );
             }
         }
@@ -401,7 +401,7 @@ fn paint_horizontal_lines(painter: &egui::Painter, g: &GridParams) {
         let t = g.fade(gy);
         painter.line_segment(
             [egui::pos2(g.left, gy), egui::pos2(g.right, gy)],
-            egui::Stroke::new(1.0, faded_color(colors::VIZ_GRID_LINE, t)),
+            egui::Stroke::new(1.0_f32, faded_color(colors::VIZ_GRID_LINE, t)),
         );
     }
 }

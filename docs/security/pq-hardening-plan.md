@@ -10,7 +10,7 @@ refer back to them.
 | 1 | Containment and guard rails | Done (see [Phase 1 record](#phase-1-record)) |
 | 2 | Close exploitable bugs | Done (see [Phase 2 record](#phase-2-record)) |
 | 3 | PQ identity and data crypto | Done (see [Phase 3 record](#phase-3-record)) |
-| 4 | z2z replaces libp2p | Done, except the zode-bin encrypted-channel UI (see [Phase 4 record](#phase-4-record)) |
+| 4 | z2z replaces libp2p | Done (see [Phase 4 record](#phase-4-record)); the encrypted-channel UI moved to Phase 6 |
 | 5 | Hash-based proofs replace Groth16 | Not started. The p5-stark-spike is done and landed (q4): see `docs/security/p5-stark-spike.md` and [Phase 5 decisions](#phase-5-decisions-settled-before-the-phase) |
 | 6 | Simplify, document, verify | Not started |
 
@@ -656,9 +656,9 @@ time. The fix replaces it with a constant-time Barrett reduction and ships in ml
   mode is in the writer-signed `GossipSectorAppend`; z2z never encrypts channel content.
 - **Duplicates carry no strike** (honest forwarding produces them), and forwarding skips the
   original sender as well as the delivering peer (`docs/spec/v0.3.0/z2z.md`).
-- **The zode-bin UI to create and join encrypted Interlink channels is still not built.** The
-  library (`grid_programs_interlink::channel_keys`) and its tests are; the UI is left as a
-  follow-up, tracked here.
+- **The zode-bin UI to create and join encrypted Interlink channels was not built in Phase 4.**
+  The library (`grid_programs_interlink::channel_keys`) and its tests were. Decision (coordinator):
+  it is built in Phase 6, before the review package, so the review covers it.
 
 ### Known gaps
 

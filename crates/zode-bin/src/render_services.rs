@@ -168,11 +168,11 @@ fn service_card(
         ];
         painter.line_segment(
             [points[0], points[1]],
-            egui::Stroke::new(2.0, colors::CONNECTED),
+            egui::Stroke::new(2.0_f32, colors::CONNECTED),
         );
         painter.line_segment(
             [points[1], points[2]],
-            egui::Stroke::new(2.0, colors::CONNECTED),
+            egui::Stroke::new(2.0_f32, colors::CONNECTED),
         );
     }
 

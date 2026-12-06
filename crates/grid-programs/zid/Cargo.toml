@@ -15,3 +15,8 @@ zid = { workspace = true }
 
 [dev-dependencies]
 zid = { workspace = true, features = ["testkit"] }
+
+# serde_bytes is used only as `#[serde(with = "serde_bytes")]`, which
+# cargo-machete does not see.
+[package.metadata.cargo-machete]
+ignored = ["serde_bytes"]

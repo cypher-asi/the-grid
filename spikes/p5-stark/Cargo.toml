@@ -27,10 +27,8 @@ p3-poseidon2 = "=0.8.0"
 p3-poseidon2-air = "=0.8.0"
 p3-symmetric = "=0.8.0"
 p3-uni-stark = { version = "=0.8.0", features = ["parallel"] }
-p3-maybe-rayon = { version = "=0.8.0", features = ["parallel"] }
 rand = { version = "0.10.1", features = ["chacha"] }
 postcard = { version = "1", features = ["use-std"] }
-serde = "1"
 thiserror = "2"
 
 [profile.release]

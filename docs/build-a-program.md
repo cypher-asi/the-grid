@@ -367,16 +367,6 @@ workspace member, and ship the resulting binary. Operators who install that
 binary get your Service automatically; the registry will also subscribe
 them to every `ProgramId` in `required_programs` and `owned_programs`.
 
-### WASM services (preview)
-
-The long-term deployment story for third-party services is the WASM
-component host in [crates/grid-service/src/wasm_host.rs](../crates/grid-service/src/wasm_host.rs).
-It is gated behind the `wasm` Cargo feature and currently returns an error
-from `load_descriptor`; operators will eventually be able to drop a
-`.wasm` component into a configured directory and enable it via
-`ZodeConfig`. Until that lands, treat WASM services as preview-only and
-target the native registration path above.
-
 ---
 
 ## How operators add your Program
@@ -438,11 +428,6 @@ Per-service configuration uses the `service_configs` map in `ZodeConfig`,
 keyed by the `ServiceDescriptor.name` you chose (`"MYAPP"` in the example
 above). The value is an arbitrary JSON object that your service
 deserializes in its constructor.
-
-### Program + Service (WASM)
-
-Tracked by the `wasm` feature flag; see the [WASM services](#wasm-services-preview)
-note above. Not ready for production yet.
 
 ---
 

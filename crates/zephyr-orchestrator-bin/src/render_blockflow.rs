@@ -116,7 +116,7 @@ impl BlockflowVisualization {
                 by_zone.entry(b.zone_id).or_default().push(*b);
             }
             for (&zone_id, zone_blocks) in &mut by_zone {
-                zone_blocks.sort_by(|a, b| b.height.cmp(&a.height));
+                zone_blocks.sort_by_key(|b| std::cmp::Reverse(b.height));
                 let phase_offset = pseudo_rand(zone_id as u64, 0) * ZONE_PHASE_MAX_SECS * speed;
                 let mut prev_bsp: Option<f32> = None;
                 let mut prev_width: f32 = 0.0;
@@ -353,7 +353,7 @@ impl BlockflowVisualization {
                     painter.line_segment(
                         [egui::pos2(prev_right, conn_y), egui::pos2(screen_x, conn_y)],
                         egui::Stroke::new(
-                            0.75,
+                            0.75_f32,
                             with_alpha(colors::NEON_CONNECTOR, connector_alpha),
                         ),
                     );

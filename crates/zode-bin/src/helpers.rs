@@ -31,7 +31,7 @@ pub(crate) fn format_day_label(ms: u64) -> String {
         "Yesterday".to_string()
     } else {
         let (y, m, d) = civil_from_epoch_ms(ms);
-        let month = MONTH_NAMES.get((m - 1) as usize).copied().unwrap_or("???");
+        let month = MONTH_NAMES.get(m - 1).copied().unwrap_or("???");
         format!("{month} {d}, {y}")
     }
 }

@@ -632,9 +632,10 @@ impl ZodeApp {
 
                 ui.visuals_mut().widgets.active = ui.visuals().widgets.hovered;
                 ui.visuals_mut().selection.bg_fill = egui::Color32::TRANSPARENT;
-                ui.visuals_mut().selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+                ui.visuals_mut().selection.stroke =
+                    egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
                 ui.visuals_mut().widgets.active.fg_stroke =
-                    egui::Stroke::new(1.0, egui::Color32::WHITE);
+                    egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
 
                 ui.horizontal(content);
 
@@ -888,7 +889,7 @@ impl ZodeApp {
             fg.rect_stroke(
                 ctx.viewport_rect(),
                 0.0,
-                egui::Stroke::new(1.0, colors::BORDER),
+                egui::Stroke::new(1.0_f32, colors::BORDER),
                 egui::StrokeKind::Outside,
             );
         }
@@ -1050,14 +1051,14 @@ impl ZodeApp {
                     egui::pos2(left_edge, screen.top()),
                     egui::pos2(left_edge, screen.bottom()),
                 ],
-                egui::Stroke::new(1.5, edge_color),
+                egui::Stroke::new(1.5_f32, edge_color),
             );
             painter.line_segment(
                 [
                     egui::pos2(right_edge, screen.top()),
                     egui::pos2(right_edge, screen.bottom()),
                 ],
-                egui::Stroke::new(1.5, edge_color),
+                egui::Stroke::new(1.5_f32, edge_color),
             );
 
             for i in 1..=6u8 {
@@ -1070,14 +1071,14 @@ impl ZodeApp {
                         egui::pos2(left_edge - w, screen.top()),
                         egui::pos2(left_edge - w, screen.bottom()),
                     ],
-                    egui::Stroke::new(2.0, c),
+                    egui::Stroke::new(2.0_f32, c),
                 );
                 painter.line_segment(
                     [
                         egui::pos2(right_edge + w, screen.top()),
                         egui::pos2(right_edge + w, screen.bottom()),
                     ],
-                    egui::Stroke::new(2.0, c),
+                    egui::Stroke::new(2.0_f32, c),
                 );
             }
         }

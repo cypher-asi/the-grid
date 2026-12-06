@@ -92,7 +92,7 @@ pub(crate) fn render_settings(app: &mut ZodeApp, ui: &mut egui::Ui, state: &Stat
         nav_rect.min,
         egui::pos2(nav_rect.max.x - spacing::MD, nav_rect.max.y - spacing::MD),
     );
-    let border_stroke = egui::Stroke::new(1.0, colors::BORDER);
+    let border_stroke = egui::Stroke::new(1.0_f32, colors::BORDER);
     ui.painter()
         .rect_stroke(border_rect, 0.0, border_stroke, egui::StrokeKind::Inside);
 
@@ -315,7 +315,7 @@ pub(crate) fn render_status(app: &mut ZodeApp, ui: &mut egui::Ui, state: &StateS
             .corner_radius(0.0)
             .inner_margin(0.0)
             .outer_margin(egui::Margin::symmetric(1, 0))
-            .stroke(egui::Stroke::new(1.0, colors::BORDER))
+            .stroke(egui::Stroke::new(1.0_f32, colors::BORDER))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.set_min_height(ui.available_height());
@@ -335,7 +335,7 @@ pub(crate) fn render_status(app: &mut ZodeApp, ui: &mut egui::Ui, state: &StateS
         .corner_radius(0.0)
         .inner_margin(0.0)
         .outer_margin(egui::Margin::symmetric(1, 0))
-        .stroke(egui::Stroke::new(1.0, colors::BORDER))
+        .stroke(egui::Stroke::new(1.0_f32, colors::BORDER))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_height(viz_h);

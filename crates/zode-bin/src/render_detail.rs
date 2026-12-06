@@ -283,7 +283,7 @@ fn render_service_detail(app: &mut ZodeApp, ui: &mut egui::Ui, service_id: &Serv
         detail_field_copyable(ui, "Topic", &topic);
     }
 
-    detail_field_copyable(ui, "Endpoint", &format!("/services/{}/", &id_hex));
+    detail_field_copyable(ui, "Endpoint", &format!("/services/{}/", id_hex));
 
     ui.add_space(spacing::LG);
 

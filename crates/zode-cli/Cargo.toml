@@ -13,13 +13,10 @@ path = "src/main.rs"
 grid-core = { path = "../grid-core" }
 zode = { path = "../zode" }
 grid-storage = { path = "../grid-storage" }
-grid-programs-zid = { path = "../grid-programs/zid" }
-grid-programs-interlink = { path = "../grid-programs/interlink" }
 grid-net = { path = "../grid-net" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 clap = { version = "4", features = ["derive"] }
 ratatui = "0.30"
 crossterm = "0.29"
-tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"

@@ -53,7 +53,10 @@ async fn published_gossip_append_is_stored() {
         if published % 10 == 1 {
             a.zode.publish(append.topic(), append.gossip_bytes());
         }
-        async { b.stored(&append) }
+        // The entry and its writer are two storage writes (entry first, see
+        // `store_extras`), so wait for both; checking right after the entry
+        // appears races the writer write under load.
+        async { b.stored(&append).filter(|(_, writer)| writer.is_some()) }
     })
     .await;
     assert_eq!(

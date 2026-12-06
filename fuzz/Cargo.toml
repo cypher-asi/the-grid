@@ -1,0 +1,156 @@
+[package]
+name = "grid-fuzz"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.93"
+publish = false
+description = "cargo-fuzz targets for z2z, grid-core/grid-net CBOR and zid decoders (p6-gates)"
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Not a member of the root workspace: fuzzing (nightly, sanitizers, its own
+# lockfile) must not touch the GRID build.
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "io-util", "net", "time", "macros", "sync"] }
+z2z = { path = "../crates/z2z", features = ["relay-server"] }
+grid-core = { path = "../crates/grid-core" }
+grid-net = { path = "../crates/grid-net" }
+zid = { path = "../crates/zid" }
+
+# Each target is a plain `fn` behind `libfuzzer_sys::fuzz_target!`.
+
+[[bin]]
+name = "handshake_respond"
+path = "fuzz_targets/handshake_respond.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "handshake_initiate"
+path = "fuzz_targets/handshake_initiate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "handshake_tamper"
+path = "fuzz_targets/handshake_tamper.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "record_reader"
+path = "fuzz_targets/record_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "node_channel"
+path = "fuzz_targets/node_channel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "node_peers"
+path = "fuzz_targets/node_peers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "node_relay"
+path = "fuzz_targets/node_relay.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "node_reqres"
+path = "fuzz_targets/node_reqres.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "peer_record"
+path = "fuzz_targets/peer_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "addr_parse"
+path = "fuzz_targets/addr_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cbor_sector_request"
+path = "fuzz_targets/cbor_sector_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cbor_sector_response"
+path = "fuzz_targets/cbor_sector_response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cbor_gossip_append"
+path = "fuzz_targets/cbor_gossip_append.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cbor_direct_message"
+path = "fuzz_targets/cbor_direct_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zid_signature"
+path = "fuzz_targets/zid_signature.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zid_machine_public_key"
+path = "fuzz_targets/zid_machine_public_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zid_identity_verifying_key"
+path = "fuzz_targets/zid_identity_verifying_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zid_encap_bundle"
+path = "fuzz_targets/zid_encap_bundle.rs"
+test = false
+doc = false
+bench = false

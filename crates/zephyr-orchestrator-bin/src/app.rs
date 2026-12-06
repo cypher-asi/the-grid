@@ -337,9 +337,10 @@ impl OrchestratorApp {
 
                 ui.visuals_mut().widgets.active = ui.visuals().widgets.hovered;
                 ui.visuals_mut().selection.bg_fill = egui::Color32::TRANSPARENT;
-                ui.visuals_mut().selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+                ui.visuals_mut().selection.stroke =
+                    egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
                 ui.visuals_mut().widgets.active.fg_stroke =
-                    egui::Stroke::new(1.0, egui::Color32::WHITE);
+                    egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
 
                 ui.horizontal(|ui| {
                     ui.label(
@@ -385,13 +386,12 @@ impl OrchestratorApp {
 
                         ui.add_space(spacing::SM);
 
-                        if self.phase == AppPhase::Running {
-                            if title_bar_icon(ui, egui_phosphor::regular::POWER, false)
+                        if self.phase == AppPhase::Running
+                            && title_bar_icon(ui, egui_phosphor::regular::POWER, false)
                                 .on_hover_text("Shutdown")
                                 .clicked()
-                            {
-                                self.do_shutdown();
-                            }
+                        {
+                            self.do_shutdown();
                         }
                     });
                 });
@@ -643,7 +643,7 @@ fn render_window_border(ctx: &egui::Context) {
     painter.rect_stroke(
         rect,
         0.0,
-        egui::Stroke::new(1.0, colors::BORDER_DIM),
+        egui::Stroke::new(1.0_f32, colors::BORDER_DIM),
         egui::StrokeKind::Inside,
     );
 }

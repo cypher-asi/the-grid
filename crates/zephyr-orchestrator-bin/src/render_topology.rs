@@ -199,7 +199,7 @@ impl TopologyVisualization {
         for &[a, b] in &self.edges {
             let p1 = self.world_to_screen(self.nodes[a].pos, center);
             let p2 = self.world_to_screen(self.nodes[b].pos, center);
-            painter.line_segment([p1, p2], egui::Stroke::new(1.5, colors::VIZ_EDGE));
+            painter.line_segment([p1, p2], egui::Stroke::new(1.5_f32, colors::VIZ_EDGE));
         }
 
         for (i, node) in self.nodes.iter().enumerate() {
@@ -353,7 +353,7 @@ fn paint_grid(painter: &egui::Painter, clip: egui::Rect, center: egui::Pos2, cam
             painter.line_segment(
                 [egui::pos2(x, top), egui::pos2(x, bottom)],
                 egui::Stroke::new(
-                    1.0,
+                    1.0_f32,
                     faded_color(colors::VIZ_GRID_LINE, fade((top + bottom) * 0.5)),
                 ),
             );
@@ -367,7 +367,7 @@ fn paint_grid(painter: &egui::Painter, clip: egui::Rect, center: egui::Pos2, cam
             let t = fade(y);
             painter.line_segment(
                 [egui::pos2(left, y), egui::pos2(right, y)],
-                egui::Stroke::new(1.0, faded_color(colors::VIZ_GRID_LINE, t)),
+                egui::Stroke::new(1.0_f32, faded_color(colors::VIZ_GRID_LINE, t)),
             );
         }
         y += spacing;

@@ -23,7 +23,7 @@ pub(crate) fn verified_icon(ui: &mut egui::Ui) {
             c + egui::vec2(-1.0, 3.0),
             c + egui::vec2(4.5, -3.5),
         ],
-        egui::Stroke::new(2.0, colors::CONNECTED),
+        egui::Stroke::new(2.0_f32, colors::CONNECTED),
     ));
 }
 
@@ -32,7 +32,7 @@ pub(crate) fn failed_icon(ui: &mut egui::Ui) {
     let size = 14.0;
     let (resp, painter) = ui.allocate_painter(egui::Vec2::splat(size), egui::Sense::hover());
     let c = resp.rect.center();
-    let stroke = egui::Stroke::new(2.0, colors::ERROR);
+    let stroke = egui::Stroke::new(2.0_f32, colors::ERROR);
     painter.line_segment(
         [c + egui::vec2(-3.0, -3.0), c + egui::vec2(3.0, 3.0)],
         stroke,

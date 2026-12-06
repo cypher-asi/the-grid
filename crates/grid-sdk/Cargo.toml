@@ -12,12 +12,10 @@ grid-crypto = { path = "../grid-crypto" }
 grid-net = { path = "../grid-net" }
 grid-programs-zid = { path = "../grid-programs/zid" }
 grid-programs-interlink = { path = "../grid-programs/interlink" }
-grid-proof = { path = "../grid-proof" }
 grid-proof-stark = { path = "../grid-proof-stark" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 tracing = "0.1"
 thiserror = "2"
-rand_core = { version = "0.6", features = ["getrandom"] }
 
 [dev-dependencies]
 zid = { workspace = true, features = ["testkit"] }

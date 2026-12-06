@@ -18,7 +18,6 @@ members = [
   "crates/grid-relayd",
   "crates/grid-programs/zid",
   "crates/grid-programs/interlink",
-  "crates/grid-programs/zfs",
   "crates/grid-programs/zephyr",
   "crates/grid-services/zephyr",
   "crates/zephyr-orchestrator-bin",

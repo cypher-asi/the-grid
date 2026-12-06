@@ -21,6 +21,12 @@ pub struct SharedMempool {
     inner: Arc<RwLock<HashMap<u32, Arc<Mutex<Mempool>>>>>,
 }
 
+impl Default for SharedMempool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SharedMempool {
     pub fn new() -> Self {
         Self {

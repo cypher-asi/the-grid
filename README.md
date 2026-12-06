@@ -93,7 +93,6 @@ See [Run a ZODE](docs/run-a-zode.md) for full node setup and [Run a Relay](docs/
 | `zode` | Core node logic tying together storage, network, proof, and programs |
 | `grid-programs/zid` | ZID (Zero Identity) program descriptor and messages |
 | `grid-programs/interlink` | Interlink (chat) program descriptor and messages |
-| `grid-programs/zfs` | ZFS file-system program (placeholder) |
 | `zode-bin` | Standalone desktop GUI for the Zode |
 | `zode-cli` | Console TUI for the Zode |
 | `grid-relayd` | Public relay service for NAT-restricted peers |
@@ -119,7 +118,6 @@ zfs/
     grid-programs/
       zid/                # Zero Identity program
       interlink/          # chat program
-      zfs/                # file-system program (placeholder)
 ```
 
 ## License

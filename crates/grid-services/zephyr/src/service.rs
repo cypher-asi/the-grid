@@ -462,14 +462,17 @@ impl Service for ZephyrService {
         }
 
         // Spawn the dispatcher (fan-out from shared channels to per-zone channels)
+        let routes = ZoneRoutes {
+            consensus_topic_to_zone,
+            proposal_txs: zone_proposal_txs,
+            vote_txs: zone_vote_txs,
+            global_txs: zone_global_txs,
+        };
         tokio::spawn(consensus_dispatcher(
             consensus_proposal_rx,
             consensus_vote_rx,
             global_rx,
-            consensus_topic_to_zone,
-            zone_proposal_txs,
-            zone_vote_txs,
-            zone_global_txs,
+            routes,
             shutdown.clone(),
         ));
 
@@ -669,6 +672,15 @@ pub(crate) fn spend_checker(
         .map_err(|e| ServiceError::Startup(format!("spend verifier: {e}")))
 }
 
+/// Where [`consensus_dispatcher`] routes messages: the zone of each
+/// consensus topic, and each zone task's proposal, vote and global channels.
+struct ZoneRoutes {
+    consensus_topic_to_zone: HashMap<String, u32>,
+    proposal_txs: HashMap<u32, mpsc::Sender<ZephyrConsensusMessage>>,
+    vote_txs: HashMap<u32, mpsc::Sender<ZephyrConsensusMessage>>,
+    global_txs: HashMap<u32, mpsc::Sender<ZephyrGlobalMessage>>,
+}
+
 /// Lightweight fan-out task: reads from the shared consensus and global
 /// channels and routes each message to the correct zone task's per-zone
 /// channel based on topic â†’ zone_id mapping (consensus) or cert.zone_id
@@ -677,12 +689,15 @@ async fn consensus_dispatcher(
     mut proposal_rx: mpsc::Receiver<(String, ZephyrConsensusMessage)>,
     mut vote_rx: mpsc::Receiver<(String, ZephyrConsensusMessage)>,
     mut global_rx: mpsc::Receiver<ZephyrGlobalMessage>,
-    consensus_topic_to_zone: HashMap<String, u32>,
-    zone_proposal_txs: HashMap<u32, mpsc::Sender<ZephyrConsensusMessage>>,
-    zone_vote_txs: HashMap<u32, mpsc::Sender<ZephyrConsensusMessage>>,
-    zone_global_txs: HashMap<u32, mpsc::Sender<ZephyrGlobalMessage>>,
+    routes: ZoneRoutes,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
+    let ZoneRoutes {
+        consensus_topic_to_zone,
+        proposal_txs: zone_proposal_txs,
+        vote_txs: zone_vote_txs,
+        global_txs: zone_global_txs,
+    } = routes;
     loop {
         tokio::select! {
             biased;

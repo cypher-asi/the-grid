@@ -183,12 +183,17 @@ mod tests {
         EpochAnnouncement, NoteCommitment, Nullifier, RejectReason, SpendReject, SpendTransaction,
     };
 
+    type ConsensusRx = tokio::sync::mpsc::Receiver<(String, ZephyrConsensusMessage)>;
+    type ZoneRx = tokio::sync::mpsc::Receiver<(String, ZephyrZoneMessage)>;
+    type GlobalRx = tokio::sync::mpsc::Receiver<ZephyrGlobalMessage>;
+
+    /// The handler and its proposal, vote, zone and global receivers.
     fn make_handler() -> (
         ZephyrGossipHandler,
-        tokio::sync::mpsc::Receiver<(String, ZephyrConsensusMessage)>,
-        tokio::sync::mpsc::Receiver<(String, ZephyrConsensusMessage)>,
-        tokio::sync::mpsc::Receiver<(String, ZephyrZoneMessage)>,
-        tokio::sync::mpsc::Receiver<ZephyrGlobalMessage>,
+        ConsensusRx,
+        ConsensusRx,
+        ZoneRx,
+        GlobalRx,
     ) {
         let (proposal_tx, proposal_rx) = tokio::sync::mpsc::channel(32);
         let (vote_tx, vote_rx) = tokio::sync::mpsc::channel(32);

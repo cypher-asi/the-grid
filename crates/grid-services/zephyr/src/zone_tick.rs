@@ -230,18 +230,18 @@ impl ZoneTaskState {
                 self.mempool.reinsert_batch(self.zone_id, fresh);
             }
         }
-        if eng.consecutive_timeouts() >= 2 || self.pending_certs.len() >= 8 {
-            if eng.enable_fork_recovery() {
-                warn!(
-                    zone_id = self.zone_id,
-                    consecutive_timeouts = eng.consecutive_timeouts(),
-                    pending_certs = self.pending_certs.len(),
-                    height = eng.height(),
-                    parent_hash = %eng.parent_hash_hex(),
-                    mempool = self.mempool.len(self.zone_id),
-                    "zone stalled, enabling fork recovery"
-                );
-            }
+        if (eng.consecutive_timeouts() >= 2 || self.pending_certs.len() >= 8)
+            && eng.enable_fork_recovery()
+        {
+            warn!(
+                zone_id = self.zone_id,
+                consecutive_timeouts = eng.consecutive_timeouts(),
+                pending_certs = self.pending_certs.len(),
+                height = eng.height(),
+                parent_hash = %eng.parent_hash_hex(),
+                mempool = self.mempool.len(self.zone_id),
+                "zone stalled, enabling fork recovery"
+            );
         }
         {
             let mut rt = self.runtime.write();
@@ -251,7 +251,7 @@ impl ZoneTaskState {
     }
 
     fn periodic_drain(&mut self, eng: &mut ZoneConsensus) {
-        if eng.ticks_in_round() % 10 != 0 || self.pending_certs.is_empty() {
+        if !eng.ticks_in_round().is_multiple_of(10) || self.pending_certs.is_empty() {
             return;
         }
         let applied = self.pending_certs.drain_applicable(eng);
@@ -280,7 +280,7 @@ impl ZoneTaskState {
     }
 
     fn periodic_mempool_purge(&mut self, eng: &ZoneConsensus) {
-        if eng.ticks_in_round() % 50 != 0 {
+        if !eng.ticks_in_round().is_multiple_of(50) {
             return;
         }
         let nset = &self.nullifier_set;
@@ -294,7 +294,7 @@ impl ZoneTaskState {
     }
 
     fn periodic_health(&self, eng: &ZoneConsensus) {
-        if eng.consecutive_timeouts() == 0 || eng.ticks_in_round() % 100 != 0 {
+        if eng.consecutive_timeouts() == 0 || !eng.ticks_in_round().is_multiple_of(100) {
             return;
         }
         let (vote_blocks, max_votes) = eng.vote_summary();

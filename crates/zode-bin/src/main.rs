@@ -161,7 +161,7 @@ fn configure_theme(ctx: &egui::Context) {
     visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
     visuals.widgets.active.expansion = 0.0;
     visuals.selection.bg_fill = egui::Color32::WHITE;
-    visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::BLACK);
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, egui::Color32::BLACK);
     ctx.set_visuals(visuals);
 
     ctx.style_mut(|s| {
