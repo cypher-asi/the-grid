@@ -106,7 +106,7 @@ pub async fn sector_append_public(
     send_append(client, request).await
 }
 
-async fn send_append(
+pub(super) async fn send_append(
     client: &Client,
     request: SectorAppendRequest,
 ) -> Result<SectorAppendResponse, SdkError> {
