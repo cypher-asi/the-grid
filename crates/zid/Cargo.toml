@@ -1,0 +1,46 @@
+[package]
+name = "zid"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.87"
+description = "PQ-only identity keys: HKDF-SHA-512 derivation, ML-DSA-87 signatures, ML-KEM-1024 encapsulation and fingerprint DIDs"
+license = "MIT"
+keywords = ["cryptography", "post-quantum", "identity", "did"]
+categories = ["cryptography", "authentication"]
+
+[lib]
+name = "zid"
+
+[features]
+default = ["serde", "shamir"]
+serde = ["dep:serde", "dep:serde_bytes"]
+shamir = ["dep:shamir-vault", "dep:hex"]
+# Seed-based key derivation for tests. Enable it only from
+# `[dev-dependencies]`.
+testkit = []
+
+[dependencies]
+# Pinned exactly (docs/security/pq-hardening-plan.md). ml-dsa must stay at or
+# above 0.1.0-rc.3 for the RUSTSEC-2025-0144 fix.
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+ml-kem = { version = "=0.3.4", default-features = false, features = ["alloc", "hazmat", "zeroize"] }
+# OS randomness in the rand_core 0.10 API that ml-dsa and ml-kem expect.
+getrandom = { version = "0.4", features = ["sys_rng"] }
+hkdf = "0.12"
+sha2 = "0.10"
+sha3 = "0.10"
+subtle = "2.6"
+zeroize = { version = "1", features = ["derive"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+bitflags = "2"
+thiserror = "2"
+bs58 = "0.5"
+
+hex = { version = "0.4", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_bytes = { version = "0.11", optional = true }
+shamir-vault = { version = "1.3", optional = true }
+
+[dev-dependencies]
+rand = "0.8"
+zid = { path = ".", features = ["testkit"] }
