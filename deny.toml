@@ -119,3 +119,5 @@ deny = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# zid is fetched from its repository, pinned to a commit in Cargo.toml.
+allow-git = ["https://github.com/cypher-asi/zid.git"]

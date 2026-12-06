@@ -8697,6 +8697,7 @@ dependencies = [
 [[package]]
 name = "zid"
 version = "0.2.0"
+source = "git+https://github.com/cypher-asi/zid.git?rev=346a9f484567895a174b7ddc5f9ab88639b5f82c#346a9f484567895a174b7ddc5f9ab88639b5f82c"
 dependencies = [
  "bitflags 2.11.0",
  "bs58",

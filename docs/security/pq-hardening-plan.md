@@ -353,9 +353,9 @@ assembled.
 - **Ban list as warnings until Phase 6.** It runs as `cargo deny check bans -W banned`. Phase 6
   drops the flag. The list also names arkworks pairing crates, RSA, TLS stacks, Noise and QUIC,
   which the migration removes too.
-- **zid in CI.** The workspace depends on the sibling repo by path (`../zid`), so CI checks out
-  `cypher-asi/zid` (default branch) next to `the-grid`. CI does not pass `--locked`: a new zid
-  commit can change the lockfile and should not break the daily run.
+- **zid in CI.** zid is a git dependency pinned to a commit in the workspace `Cargo.toml`, so CI
+  checks out this repository alone and runs cargo-deny with `--locked`. The `sources` policy
+  allows that one git repository and denies any other git or registry source.
 - **No history rewrite and no key rotation** (see the user actions above).
 - **One commit from the user's checkout reused.** The commit removing the four files was first
   made locally in the user's checkout, together with the security-group change. It was
@@ -364,7 +364,7 @@ assembled.
 ### First advisory scan
 
 The scan ran on 2026-12-05 with cargo-deny 0.20.2 and the RustSec database of that day, against
-`Cargo.lock` as on master (resolved with zid at `346a9f4`).
+`Cargo.lock` as on master (zid at `346a9f4`, the commit master now pins).
 
 It reported 45 advisories (34 vulnerabilities, 3 unsound, 8 unmaintained) and 3 yanked crates.
 After the lockfile update, `cargo deny check advisories` passes, with the remaining 14 advisories

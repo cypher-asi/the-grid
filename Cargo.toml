@@ -23,3 +23,9 @@ members = [
   "crates/grid-services/zephyr",
   "crates/zephyr-orchestrator-bin",
 ]
+
+[workspace.dependencies]
+# Fetched from git, pinned to a commit, so a clone of this repo builds on its
+# own. To build against a local zid checkout, add an uncommitted
+# `[patch."https://github.com/cypher-asi/zid.git"]` entry (see docs/run-a-zode.md).
+zid = { git = "https://github.com/cypher-asi/zid.git", rev = "346a9f484567895a174b7ddc5f9ab88639b5f82c" }

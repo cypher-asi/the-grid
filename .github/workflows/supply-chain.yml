@@ -15,16 +15,10 @@ jobs:
   cargo-deny:
     runs-on: ubuntu-latest
     steps:
-      # The workspace depends on the sibling `zid` repository by relative path
-      # (../zid), so both are checked out side by side.
+      # zid is a git dependency pinned to a commit in the workspace Cargo.toml,
+      # so this repository resolves on its own and Cargo.lock is checked as is.
       - uses: actions/checkout@v4
         with:
-          path: the-grid
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: cypher-asi/zid
-          path: zid
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: taiki-e/install-action@v2
@@ -32,16 +26,13 @@ jobs:
           tool: cargo-deny@0.20.2
 
       - name: Advisories (enforced)
-        working-directory: the-grid
-        run: cargo deny check advisories
+        run: cargo deny --locked check advisories
 
       - name: Sources (enforced)
-        working-directory: the-grid
-        run: cargo deny check sources
+        run: cargo deny --locked check sources
 
       # Reported only, until the post-quantum migration has removed the
       # elliptic-curve, pairing, TLS and libp2p crates. Phase 6 of
       # docs/security/pq-hardening-plan.md drops `-W banned`.
       - name: Banned crates (reported)
-        working-directory: the-grid
-        run: cargo deny check bans -W banned
+        run: cargo deny --locked check bans -W banned
