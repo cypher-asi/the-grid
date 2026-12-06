@@ -8751,6 +8751,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "z2z"
+version = "0.3.0"
+dependencies = [
+ "chacha20poly1305",
+ "getrandom 0.4.1",
+ "hex",
+ "hkdf",
+ "ml-dsa",
+ "ml-kem",
+ "sha2",
+ "sha3 0.10.8",
+ "subtle",
+ "thiserror 2.0.18",
+ "tokio",
+ "zeroize",
+ "zid",
+]
+
+[[package]]
 name = "zbus"
 version = "5.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

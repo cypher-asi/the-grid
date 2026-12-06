@@ -23,6 +23,10 @@ z2z is the GRID's post-quantum transport. It replaces libp2p (PQ hardening Phase
 - Direct address: `z2z://<node_id hex>@<host>:<port>`. Host is an IP literal (IPv6 in brackets)
   or a DNS name.
 - Relayed address: `z2z://<target node_id hex>@relay/<relay node_id hex>@<host>:<port>`.
+- Parsing is strict: node ids are exactly 64 lowercase hex characters, the port is decimal
+  `1..=65535` without sign or leading zeros, DNS names are LDH labels of 1 to 63 characters
+  (at most 253 in total), an all-digits-and-dots host must be a valid IPv4 literal, and nothing
+  may follow the port.
 - A dialer always knows the node id it expects and refuses any responder with a different key.
 
 ## Constants
@@ -35,17 +39,24 @@ z2z is the GRID's post-quantum transport. It replaces libp2p (PQ hardening Phase
 | `HANDSHAKE_TIMEOUT` | 10 s |
 | `MAX_PENDING_HANDSHAKES` | 64 per listener |
 | `HANDSHAKES_PER_IP` | 8 per 10 s window |
-| `REKEY_AFTER` | 2^20 records or 1 GiB per direction, whichever comes first |
+| `REKEY_AFTER` | 2^20 records or 1 GiB of ciphertext per direction key, whichever comes first |
 | `KEEPALIVE` | 20 s idle; the connection closes after 60 s without traffic |
 
 ## Handshake
 
-All handshake messages are length-prefixed (u32 big-endian) and at most 16 KiB. `I` is the
-initiator (dialer), `R` the responder. `H` is SHA3-256 over the transcript so far: the exact bytes
-of every handshake message, in order.
+All handshake messages are length-prefixed (u32 big-endian) and at most 16 KiB; a larger prefix
+fails before the body is read. Every message has a fixed length (Hello 1601, Accept 1600,
+Auth_R and Auth_I 7235 bytes) and any other length fails. `I` is the initiator (dialer), `R` the
+responder. `H` is SHA3-256 over the transcript so far: the exact bytes of every handshake message
+as sent (sealed messages as ciphertext), without the length prefixes, in order.
+
+Sealing uses ChaCha20-Poly1305 with the 12-byte nonce `0u32 || 0u64` and no associated data; each
+handshake key seals exactly one message. Signatures are raw 4627-byte ML-DSA-87 signatures
+(FIPS 204, empty context); keys are 2592-byte encoded ML-DSA-87 verifying keys and are decoded
+strictly (exact length, canonical encoding). Each HKDF expansion yields one 32-byte key.
 
 1. **I to R, Hello:** `suite (1) || nonce_i (32) || ek_i (1568)`, a fresh ephemeral ML-KEM-1024
-   encapsulation key.
+   encapsulation key. R checks the suite before the length and rejects a non-canonical `ek_i`.
 2. **R to I, Accept:** `ct (1568) || nonce_r (32)`, the encapsulation to `ek_i`. Both sides now
    hold the shared secret `ss`.
 3. Handshake keys: `HKDF-SHA-512(salt = H(Hello || Accept), ikm = ss)` expanded with
@@ -61,9 +72,11 @@ of every handshake message, in order.
    `"z2z:v1:data:i2r"` and `"z2z:v1:data:r2i"`.
 
 Any failure (bad length, unknown suite, decryption, fingerprint mismatch, signature, timeout)
-closes the connection without a reply. Ephemeral keys, `ss` and handshake keys are zeroized once
-session keys exist. Each side learns the peer's full verifying key, which the channel layer uses
-to check messages relayed by that peer.
+closes the connection without a reply. The whole handshake runs under `HANDSHAKE_TIMEOUT` on both
+sides. The initiator speaks last, so it considers the handshake complete after sending Auth_I; if
+R rejects Auth_I it closes the connection and I sees that as an error on its first record read.
+Ephemeral keys, `ss` and handshake keys are zeroized once session keys exist. Each side learns the
+peer's full verifying key, which the channel layer uses to check messages relayed by that peer.
 
 ## Records
 
@@ -71,17 +84,33 @@ After the handshake each direction is a sequence of records:
 
 `len (u32 BE, ciphertext length) || ChaCha20-Poly1305(key, nonce = 0u32 || counter u64 BE, plaintext)`
 
+with no associated data. The initiator sends under `data:i2r` and the responder under `data:r2i`.
+
 - The counter starts at 0 and increases by one per record; a gap or a repeat fails decryption and
   closes the connection.
-- Plaintext: `protocol (u16 BE) || flags (u8) || body`, at most `MAX_FRAME` bytes. Flag bit 0 =
-  more fragments follow; a message is the concatenation of its fragments and is dropped (and the
-  connection closed) if it would exceed `MAX_MESSAGE`.
-- Rekey: after `REKEY_AFTER`, the sender sends a record with protocol `0x0000` and flag bit 1 set,
-  then both sides replace the direction's key with `HKDF-SHA-512(salt = old key, info = "z2z:v1:rekey")`
-  and reset the counter.
+- Plaintext: `protocol (u16 BE) || flags (u8) || body`, at least 3 and at most `MAX_FRAME` bytes,
+  so `len` is between 19 and `MAX_FRAME + 16`; anything else closes the connection. Flag bit 0 =
+  more fragments follow; flag bit 1 = rekey; other bits must be zero. A message is the
+  concatenation of consecutive fragments with the same protocol (a changed protocol closes the
+  connection), an empty message is one record with an empty body, and a message is dropped (and
+  the connection closed) if it would exceed `MAX_MESSAGE`.
+- Rekey: a direction key may protect a data record only while fewer than `records - 1` records and
+  fewer than `bytes` ciphertext bytes have used it (`REKEY_AFTER`). Otherwise the sender first
+  sends a rekey record (protocol `0x0000`, flags exactly `0x02`, empty body) as the last record
+  under the old key; then both sides replace the direction's key with
+  `HKDF-SHA-512(salt = none, ikm = old key, info = "z2z:v1:rekey")` and reset the counter to 0. A
+  sender may rekey earlier; a receiver closes the connection on a data record past the limit and
+  on a malformed rekey record. Rekey records may sit between the fragments of a message.
 
 Protocol numbers: `0x0000` control (rekey, keepalive, close), `0x0001` request/response,
 `0x0002` channel messages, `0x0003` peer exchange, `0x0004` relay.
+
+## Listener
+
+An inbound TCP socket is counted against its remote IP (`HANDSHAKES_PER_IP` per window; the table
+of tracked IPs is bounded and refuses new IPs while full of live windows) and then against
+`MAX_PENDING_HANDSHAKES` (handshakes in progress plus finished connections not yet taken by the
+application). A socket over either limit is closed at once without a reply.
 
 ## Request/response
 
