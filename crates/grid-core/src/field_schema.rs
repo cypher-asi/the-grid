@@ -28,8 +28,8 @@ pub struct FieldDef {
 
 /// Canonical schema for a program's message shape.
 ///
-/// Used as a public circuit input (via `schema_hash`) to bind Groth16
-/// proofs to a specific message structure without revealing plaintext.
+/// Public entries are checked against it directly ([`Self::validate_cbor`]);
+/// `schema_hash` names it in shape proofs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldSchema {
     pub program_name: String,
@@ -122,10 +122,15 @@ fn check_field_type(field: &FieldDef, value: &Value) -> Result<(), GridError> {
 }
 
 /// Proof system selector for per-program verification.
+///
+/// The program's rules choose the system; a proof's own `proof_system`
+/// field must agree with it and is never used to pick the verifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ProofSystem {
+    /// No shape proof.
     None,
-    Groth16,
+    /// Zero-knowledge Plonky3 STARK over KoalaBear (`grid-proof-stark`).
+    Stark,
 }
 
 #[cfg(test)]
@@ -194,12 +199,12 @@ mod tests {
 
     #[test]
     fn proof_system_serialization_round_trip() {
-        let groth16 = ProofSystem::Groth16;
+        let stark = ProofSystem::Stark;
         let none = ProofSystem::None;
 
-        let g_bytes = crate::encode_canonical(&groth16).expect("encode Groth16");
-        let g_decoded: ProofSystem = crate::decode_canonical(&g_bytes).expect("decode Groth16");
-        assert_eq!(groth16, g_decoded);
+        let s_bytes = crate::encode_canonical(&stark).expect("encode Stark");
+        let s_decoded: ProofSystem = crate::decode_canonical(&s_bytes).expect("decode Stark");
+        assert_eq!(stark, s_decoded);
 
         let n_bytes = crate::encode_canonical(&none).expect("encode None");
         let n_decoded: ProofSystem = crate::decode_canonical(&n_bytes).expect("decode None");

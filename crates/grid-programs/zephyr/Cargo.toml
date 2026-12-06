@@ -2,6 +2,7 @@
 name = "grid-programs-zephyr"
 version = "0.2.0"
 edition = "2021"
+rust-version.workspace = true
 description = "Zephyr currency program descriptors, data types, and wire messages"
 license = "MIT OR Apache-2.0"
 

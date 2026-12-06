@@ -2,6 +2,7 @@
 name = "grid-service"
 version = "0.2.0"
 edition = "2021"
+rust-version.workspace = true
 description = "Service framework for The Grid — trait, descriptor, context, registry, and WASM host"
 license = "MIT OR Apache-2.0"
 

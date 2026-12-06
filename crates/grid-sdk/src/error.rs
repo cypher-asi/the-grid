@@ -16,7 +16,7 @@ pub enum SdkError {
     Neural(#[from] zid::CryptoError),
 
     #[error("proof error: {0}")]
-    Proof(#[from] grid_proof_groth16::Groth16Error),
+    Proof(#[from] grid_proof_stark::StarkError),
 
     #[error("no peers available for upload")]
     NoPeers,

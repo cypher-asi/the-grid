@@ -11,12 +11,12 @@ pub fn interlink_descriptor() -> InterlinkDescriptor {
     InterlinkDescriptor::v1()
 }
 
-/// Create the ZID v2 descriptor (with Groth16 shape proofs).
+/// Create the ZID v2 descriptor (with STARK shape proofs).
 pub fn zid_descriptor_v2() -> ZidDescriptor {
     ZidDescriptor::v2()
 }
 
-/// Create the Interlink v2 descriptor (with Groth16 shape proofs).
+/// Create the Interlink v2 descriptor (with STARK shape proofs).
 pub fn interlink_descriptor_v2() -> InterlinkDescriptor {
     InterlinkDescriptor::v2()
 }

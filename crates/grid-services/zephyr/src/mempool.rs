@@ -155,11 +155,10 @@ mod tests {
 
     fn dummy_spend(nullifier_byte: u8) -> SpendTransaction {
         SpendTransaction {
-            input_commitment: NoteCommitment([0; 32]),
-            nullifier: Nullifier([nullifier_byte; 32]),
+            input_commitment: NoteCommitment([0; 48]),
+            nullifier: Nullifier([nullifier_byte; 48]),
             outputs: vec![],
             proof: vec![],
-            public_signals: vec![],
         }
     }
 
@@ -172,7 +171,7 @@ mod tests {
 
         let drained = mp.drain_proposal(1);
         assert_eq!(drained.len(), 1);
-        assert_eq!(drained[0].nullifier, Nullifier([1; 32]));
+        assert_eq!(drained[0].nullifier, Nullifier([1; 48]));
         assert_eq!(mp.len(), 1);
     }
 
@@ -195,7 +194,7 @@ mod tests {
     #[test]
     fn contains_nullifier_check() {
         let mut mp = Mempool::new(0, 100);
-        let n = Nullifier([0xAA; 32]);
+        let n = Nullifier([0xAA; 48]);
         assert!(!mp.contains_nullifier(&n));
         mp.insert(dummy_spend(0xAA));
         assert!(mp.contains_nullifier(&n));
@@ -217,11 +216,11 @@ mod tests {
         mp.insert(dummy_spend(2));
         mp.insert(dummy_spend(3));
 
-        mp.remove_nullifiers(&[Nullifier([1; 32]), Nullifier([3; 32])]);
+        mp.remove_nullifiers(&[Nullifier([1; 48]), Nullifier([3; 48])]);
         assert_eq!(mp.len(), 1);
-        assert!(!mp.contains_nullifier(&Nullifier([1; 32])));
-        assert!(mp.contains_nullifier(&Nullifier([2; 32])));
-        assert!(!mp.contains_nullifier(&Nullifier([3; 32])));
+        assert!(!mp.contains_nullifier(&Nullifier([1; 48])));
+        assert!(mp.contains_nullifier(&Nullifier([2; 48])));
+        assert!(!mp.contains_nullifier(&Nullifier([3; 48])));
     }
 
     #[test]
@@ -232,7 +231,7 @@ mod tests {
         }
         let drained = mp.drain_proposal(5);
         for (i, spend) in drained.iter().enumerate() {
-            assert_eq!(spend.nullifier, Nullifier([i as u8; 32]));
+            assert_eq!(spend.nullifier, Nullifier([i as u8; 48]));
         }
     }
 
@@ -248,7 +247,7 @@ mod tests {
 
         let peeked_one = mp.peek(1);
         assert_eq!(peeked_one.len(), 1);
-        assert_eq!(peeked_one[0].nullifier, Nullifier([1; 32]));
+        assert_eq!(peeked_one[0].nullifier, Nullifier([1; 48]));
     }
 
     #[test]
@@ -258,11 +257,11 @@ mod tests {
         mp.insert(dummy_spend(2));
         mp.insert(dummy_spend(3));
 
-        mp.remove_nullifiers(&[Nullifier([1; 32]), Nullifier([2; 32])]);
+        mp.remove_nullifiers(&[Nullifier([1; 48]), Nullifier([2; 48])]);
 
         let drained = mp.drain_proposal(10);
         assert_eq!(drained.len(), 1);
-        assert_eq!(drained[0].nullifier, Nullifier([3; 32]));
+        assert_eq!(drained[0].nullifier, Nullifier([3; 48]));
         assert!(mp.is_empty());
     }
 

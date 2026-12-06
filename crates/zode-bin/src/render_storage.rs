@@ -182,7 +182,7 @@ fn render_proof_section(
                 let ct_hex = hex::encode(&proof.ciphertext_hash);
                 let schema_hex = hex::encode(&proof.schema_hash);
                 let system_label = match proof.proof_system {
-                    grid_core::ProofSystem::Groth16 => "Groth16",
+                    grid_core::ProofSystem::Stark => "STARK",
                     grid_core::ProofSystem::None => "None",
                 };
 
@@ -196,11 +196,12 @@ fn render_proof_section(
                         kv_row(ui, "Size Bucket", &format!("{}", proof.size_bucket));
                         kv_row(ui, "CT Hash", &ct_hex[..16.min(ct_hex.len())]);
                         kv_row(ui, "Schema Hash", &schema_hex[..16.min(schema_hex.len())]);
-                        kv_row(
-                            ui,
-                            "Proof Bytes",
-                            &format!("{} bytes", proof.proof_bytes.len()),
-                        );
+                        let proof_bytes = if proof.proof_bytes.is_empty() {
+                            "verified on ingest, not stored".to_owned()
+                        } else {
+                            format!("{} bytes", proof.proof_bytes.len())
+                        };
+                        kv_row(ui, "Proof Bytes", &proof_bytes);
                     });
                 });
             }

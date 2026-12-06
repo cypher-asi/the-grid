@@ -621,3 +621,219 @@ and confirmed by the coordinator:
 - **Zero-knowledge conditions kept:** salted Merkle commitments; random generators seeded from the
   OS; each commitment opened only once; panics in the verifier caught and treated as rejections;
   the circuit is built from the bucket, never from the proof.
+
+## Phase 5 shape-b design (written before the build)
+
+p5-shape-a proves that an encrypted entry is a well-formed, padded encryption bound to its program
+and sector. p5-shape-b adds that the plaintext is a record of the program's schema. This was the
+most uncertain milestone, so the design is fixed here first.
+
+### Approach: a fixed layout, not CBOR in the AIR
+
+Parsing CBOR inside the AIR (variable-length headers, major types, map keys, canonical ordering)
+would make the statement large and hard to review. Instead, a program that wants proved
+conformance declares a **fixed layout** (`grid_core::FixedLayout`) derived from its
+`FieldSchema`. An encrypted entry of such a program carries the record in that layout, not as
+CBOR. Public entries are unchanged (CBOR, checked by `FieldSchema::validate_cbor`).
+
+- **Elements.** The record is a sequence of 24-bit elements (3 bytes each, little-endian), so the
+  content bytes the cipher pads are exactly `3 x` the number of elements. The layout fills the whole
+  bucket: its length header is the constant `3 * (12 * blocks - 1)`.
+- **Rows.** Every field starts on a 12-element row (one duplex block). Row 0 holds the length header
+  and 11 reserved zero elements. A field's unused slots are zero.
+- **Field kinds**, from `CborType`:
+
+  | Kind | From | Row content |
+  | --- | --- | --- |
+  | `U64` | `UnsignedInt` (and `NegativeInt` as its magnitude) | 3 limbs of 24, 24 and 16 bits |
+  | `Bool` | `Bool` | 1 element in {0, 1} |
+  | `Bytes(rows)` / `Text(rows)` | `ByteString` / `TextString` | a length element, then data elements over `rows` rows |
+
+  `Array`, `Map` and `Null` fields are not supported in fixed layouts.
+- **Optional fields** start their row with a presence element in {0, 1}; when it is 0 every other
+  element of the row is 0 (for a byte field this forces length 0, and with it all its data).
+- **Variable fields** declare their size in rows; the capacity is
+  `3 * (12 * rows - 1 - presence)` bytes, so the length bound is exact. The last field may take
+  `Rest`: every row left in the bucket. A layout therefore instantiates differently per bucket, and
+  the prover picks the smallest bucket the record fits.
+- **Schema binding.** `schema_hash` is `SHA-256("grid/fixed-layout/v1" || canonical CBOR of the
+  layout)`. The zode takes the layout from the program's rules, never from the proof; the proof's
+  `schema_hash` must equal it, and the hash is also absorbed into the transcript domain separator.
+
+### Constraints added to the shape AIR
+
+All data rows get, per plaintext slot (12 per row):
+
+- **Range:** 24 bit columns with `pt = sum(bit_i * 2^i)` and boolean bits. Every plaintext element is
+  below `2^24`, which also closes the spike's gap (content elements other than the boundary element
+  were not range-checked).
+- **Byte flags:** three boolean witness columns `z0, z1, z2` ("byte k is zero"), with
+  `bit_i * z_(i/8) = 0` and `z0 => z1 => z2`. `allowed = 3 - z0 - z1 - z2` is how many low bytes
+  of the element may be non-zero.
+
+The layout turns into periodic columns (built by the verifier from the bucket and the layout):
+
+- **Fixed slots** pin the byte flags to constants: U64 limbs allow 3, 3 and 2 bytes, reserved and
+  unused slots allow 0, and Bool and presence slots allow 1 byte with bits 1..7 also zero.
+- **Presence rows:** `(1 - pt_0) * pt_j = 0` for the rest of the row.
+- **Variable fields:** two columns carried through the field's rows, `FLEN` (the length element)
+  and `FACC` (the running sum of `allowed` over the data slots). On the field's last row
+  `FLEN = FACC`. Across consecutive data elements `z2_j => z0_(j+1)`, so the allowed bytes are a
+  prefix of exactly `FLEN` bytes: no stray byte after the field and no length beyond the capacity.
+- **Header:** the length header equals the layout's constant, so the existing padding constraints
+  force everything after the layout to zero.
+
+Entries of programs without a layout keep the shape-a statement (empty `schema_hash`), which now
+also range-checks every element.
+
+### Interlink v2
+
+Encrypted Interlink v2 entries use this layout (`InterlinkDescriptor::fixed_layout`):
+`timestamp_ms: U64`, `channel_id: Bytes(2 rows, 69 B)`, `sender_did: Text(2 rows, 69 B)`,
+`content: Text(Rest)` (789 B in the 1 KB bucket, 3849 B in the 4 KB bucket). `ZMessage` converts to
+and from the layout record in the interlink program; the SDK seals and opens through it. Public
+entries stay CBOR.
+
+### Not proved
+
+- UTF-8 validity of `Text` fields; readers still check it when decoding.
+- Any rule beyond the type and length (for example that `sender_did` is a DID); the writer
+  signature and the readers cover those.
+
+### Decisions
+
+- Fixed layout instead of in-AIR CBOR parsing (the safe, conventional option the spike recommends).
+- Fields are row-aligned; the wasted slots cost nothing in the trace, which is fixed-size anyway.
+- Variable fields are sized in rows so the AIR's bound is exactly the declared maximum.
+- One layout per program, instantiated per bucket through a `Rest` field.
+- Range checks use bit columns (no lookup argument in `p3-uni-stark`); this widens the trace by
+  about 330 columns, so proofs grow and the size limits are re-measured in this step.
+
+## Phase 5 record
+
+### What landed
+
+- **p5-shape-a (q17).**
+  - New `crates/grid-proof-stark`, built from the spike. It uses Plonky3 `p3-uni-stark` 0.8.0 with
+    `HidingFriPcs`, KoalaBear with its quintic extension, and Keccak-256 Merkle trees with salted
+    leaves and Fiat-Shamir. FRI uses blowup 32, 50 queries, 16 bits of query proof-of-work and 10
+    on batching. A test asserts at least 128 proven bits for both buckets.
+  - ChaCha20 is seeded from the OS and a fresh configuration is built per proof; `seed_from_u64`
+    appears only in tests.
+  - Prover and verifier panics are caught and count as errors or rejections. Proof bytes are
+    bounded before they are decoded.
+  - The bucket comes from the blob length, and the AIR is built from the bucket alone.
+  - The 32-byte `SectorKey` is expanded with HKDF-SHA-512 into 12 elements. The sector is bound as
+    a domain-separated SHA-256 of the sector id.
+  - `ProofSystem` is now `{ None, Stark }`. The `grid-proof` trait verifies a `ShapeStatement`
+    built from the append; the registry dispatches on the system the program's rules require, and a
+    proof claiming another system is rejected. `NoopVerifier` is gone.
+  - The zode refuses proofs on programs that take none, and stores proof metadata without the proof
+    bytes.
+  - Deleted: `grid-proof-groth16`, `ensure_keys`/`proof_keys`, the BN254 Poseidon module in
+    `grid-crypto`, Zephyr's Groth16 spend circuit (it never ran) and every `ark-*` crate.
+  - Workspace `rust-version = 1.93`, with `opt-level = 3` for the `p3-*` crates in dev and test
+    builds.
+  - `deny.toml` drops the `derivative` and `tracing-subscriber` 0.2 ignores. The `paste` ignore
+    stays, because libp2p still pulls it in.
+- **p5-shape-b (q18).** Schema conformance through fixed record layouts (design above).
+  - `grid_core::FixedLayout` and `LayoutPlan` encode records canonically.
+  - The shape AIR range-checks every plaintext element to 24 bits and enforces the layout's types,
+    presence flags and exact field lengths. The layout hash is the proof's `schema_hash` and is
+    absorbed into the transcript.
+  - Interlink v2 encrypted entries use `InterlinkDescriptor::fixed_layout()` in the zode rules, the
+    interlink program and the SDK (`interlink_seal_and_prove`, `sector_decrypt_and_verify`).
+- **p5-zephyr-spend.** `grid_proof_stark::spend` proves a spend with one input and two outputs:
+  - `pk = H_PK(s)`, `C = H_NOTE([v, r], pk)` and `N = H_NULL(s, C)`, as Poseidon2-24 sponges with
+    48-byte digests;
+  - u64 values as bit-decomposed 16-bit limbs, with exact limb-wise conservation (no wraparound);
+  - a hash of the outputs and their note data bound into the transcript.
+
+  Transactions carry 48-byte commitments and nullifiers, and `public_signals` is gone: the public
+  values are the transaction's own fields. `SpendChecker` verifies every spend at ingest (on
+  `spawn_blocking`) and every transaction of a proposal (with a bounded cache of verified
+  transactions), so a transaction without a valid proof never reaches the mempool or a block.
+  `skip_proof_verification` defaults to `false` and works only in builds with the
+  `test-skip-proof-verification` feature; otherwise the service refuses to start.
+
+### Measurements (release, laptop-class 4-core VM)
+
+| Proof | Size | Prove | Verify |
+| --- | --- | --- | --- |
+| Shape, shape-a AIR (531 columns) | 240-248 KiB | 90-115 ms | 35-42 ms |
+| Shape with range and layout columns (shape-b, 857 columns), 1 KB and 4 KB | 320-326 KiB | 105-150 ms | 33-36 ms |
+| Zephyr spend (362 columns) | 202-206 KiB | 60-75 ms | 20-23 ms |
+
+The 1 KB and 4 KB buckets cost the same, as the spike predicted: both use 128 rows because of
+the hiding budget.
+
+### Limits
+
+- `MAX_SHAPE_PROOF_BYTES` = 400 KiB, about 23% above the largest shape proof measured. The spend
+  verifier uses the same bound.
+- `MAX_BATCH_PAYLOAD_BYTES` = 3.5 MiB and now counts entry, proof and writer bytes. That leaves
+  room under z2z's 4 MiB `MAX_MESSAGE`, and about 10 proved entries fit in a batch.
+  `MAX_BATCH_ENTRIES` stays 64, because it also bounds read-log pages and log-length batches; the
+  byte cap is what limits proved batches.
+- Zephyr's default `max_block_size` is 8 (about 1.7 MiB of proofs), so a proposal fits the 2 MiB
+  gossip limit and the 4 MiB z2z limit.
+
+### Tests for the done criteria
+
+- **No `ark-*` crate in `Cargo.lock`:** checked after each step.
+- **Wrong key, wrong sector, malformed padding:** covered in `grid-proof-stark/tests/it/`
+  (`api.rs`, `proofs.rs`, `constraints.rs`, `schema.rs`) and in the zode's
+  `sector_handler/tests/modes.rs`. Each of these is rejected:
+  - a proof attached to a blob under another key;
+  - a proof checked against another program or sector, with or without a recomputed hash;
+  - the wrong bucket or `size_bucket`, a tampered blob, proof or hash, and an oversized proof;
+  - a proof claiming `None` on a STARK program, a plain proof on a layout program and a wrong
+    `schema_hash`;
+  - malformed padding: a stray byte or element, a wrong, negative or oversized length;
+  - malformed records: a wrong type, a non-boolean bool, a length past the capacity, a stray byte
+    after a field and an absent field with a value.
+- **A Zephyr transaction without a valid proof never enters a block:** covered by
+  `grid-services-zephyr` `proof::tests`, `spend_tests.rs` and `tests/mvp_criteria.rs` criterion 5.
+  These are rejected:
+  - a wrong nullifier, commitment or binding;
+  - swapped note data;
+  - a tampered, missing or stolen proof;
+  - unbalanced or overflowing values, even with a cheating prover.
+
+  A proposal smuggling in such a transaction is rejected.
+- **Build and tests:** `cargo build --workspace --all-targets` and `cargo test --workspace` pass
+  at every step.
+
+### Decisions
+
+- **Phase 5 decisions:** all kept as written.
+- **Sector binding:** the variable-length sector id is bound through a domain-separated SHA-256.
+- **Key expansion:** sector keys and spend keys are expanded with HKDF-SHA-512 under distinct
+  `info` strings.
+- **Proof storage:** zodes verify on ingest and keep only proof metadata, not proof bytes.
+- **Proof system choice:** the program's rules choose the proof system and layout, never the proof.
+- **`ZodeError::ProofSetup`:** kept, now for building the STARK verifier.
+- **Shape-b:** fixed layouts, not CBOR in the AIR; details in the design section above.
+- **The feature switch and Cargo feature unification:** the orchestrator, a load generator,
+  enables `test-skip-proof-verification`. Cargo feature unification therefore turns the feature on
+  in whole-workspace builds. Production binaries built on their own (`zode-bin`, `zode-cli`) do
+  not have it, and the setting is off by default everywhere.
+
+### Follow-ups
+
+- Drop the in-AIR ciphertext hash (about 23% smaller shape proofs). This needs a careful
+  transcript binding of the blob.
+- Add a verify entry point that caches the AIR per layout (it is rebuilt per call today).
+- Use a fixed-width proof encoding instead of postcard.
+- Move shape-proof verification off the async executor. About 35 ms of synchronous work runs per
+  proved append on the sector handler path; Zephyr's ingest already uses `spawn_blocking`, but its
+  proposal check does not.
+- Until z2z replaces libp2p (Phase 4), libp2p's 1 MiB request-response limit caps a batch append at
+  about 3 proved entries. This needs no code change; it goes away with z2z.
+- **p6-review package:**
+  - the keyed-duplex cipher;
+  - the layout AIR;
+  - the spend AIR, whose single-permutation `H_PK` and sponge padding conventions need review;
+  - the hiding guards (types do not enforce hiding).
+- Zephyr: spend keys and notes are library-level only (`grid_proof_stark::spend`,
+  `grid_services_zephyr::proof::prove_transaction`); no wallet or client uses them yet.

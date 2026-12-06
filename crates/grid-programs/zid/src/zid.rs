@@ -28,13 +28,13 @@ impl ZidDescriptor {
         }
     }
 
-    /// Create the v2 descriptor with Groth16 shape proofs.
+    /// Create the v2 descriptor with STARK shape proofs.
     pub fn v2() -> Self {
         Self {
             name: "zid".to_owned(),
             version: 2,
             proof_required: true,
-            proof_system: Some(ProofSystem::Groth16),
+            proof_system: Some(ProofSystem::Stark),
         }
     }
 

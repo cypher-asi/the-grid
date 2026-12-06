@@ -446,37 +446,23 @@ impl ZoneTaskState {
         }
     }
 
-    /// Verify spend proofs and nullifier freshness for all transactions in a
-    /// proposal.  Returns `false` (reject) if any check fails.
+    /// Verify the spend proof of every transaction in a proposal against
+    /// the transaction's own fields, then report stale nullifiers.
+    /// Returns `false` (reject) if any proof fails.
     fn verify_proposal_transactions(&self, proposal: &Block) -> bool {
-        if let Some(ref verifier) = self.proof_verifier {
-            for (i, tx) in proposal.transactions.iter().enumerate() {
-                let signals: Result<Vec<ark_bn254::Fr>, _> = tx
-                    .public_signals
-                    .iter()
-                    .map(|b| {
-                        use ark_serialize::CanonicalDeserialize;
-                        ark_bn254::Fr::deserialize_compressed(&b[..]).map_err(|_| ())
-                    })
-                    .collect();
-                let Ok(signals) = signals else {
-                    warn!(
-                        zone_id = self.zone_id,
-                        block_hash = %hex::encode(&proposal.block_hash[..8]),
-                        tx_index = i,
-                        "rejecting proposal: invalid public signal encoding"
-                    );
-                    return false;
-                };
-                if verifier.verify(&tx.proof, &signals).is_err() {
-                    warn!(
-                        zone_id = self.zone_id,
-                        block_hash = %hex::encode(&proposal.block_hash[..8]),
-                        tx_index = i,
-                        "rejecting proposal: spend proof verification failed"
-                    );
-                    return false;
-                }
+        if let Some(checker) = &self.proof_check {
+            if let Some(i) = proposal
+                .transactions
+                .iter()
+                .position(|tx| !checker.check(tx))
+            {
+                warn!(
+                    zone_id = self.zone_id,
+                    block_hash = %hex::encode(&proposal.block_hash[..8]),
+                    tx_index = i,
+                    "rejecting proposal: spend proof verification failed"
+                );
+                return false;
             }
         }
 

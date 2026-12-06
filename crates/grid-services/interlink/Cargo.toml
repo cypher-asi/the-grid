@@ -2,6 +2,7 @@
 name = "grid-services-interlink"
 version = "0.2.0"
 edition = "2021"
+rust-version.workspace = true
 description = "Interlink Service — wraps the Interlink Program with an HTTP API"
 license = "MIT OR Apache-2.0"
 

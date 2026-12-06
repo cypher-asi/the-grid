@@ -22,9 +22,9 @@ fn global_descriptor_program_id_is_deterministic() {
 }
 
 #[test]
-fn spend_descriptor_defaults_to_groth16() {
+fn spend_descriptor_defaults_to_stark() {
     let d = ZephyrSpendDescriptor::new();
-    assert_eq!(d.proof_system, grid_core::ProofSystem::Groth16);
+    assert_eq!(d.proof_system, grid_core::ProofSystem::Stark);
 }
 
 #[test]
@@ -69,12 +69,12 @@ fn zone_descriptor_topic_format() {
 
 #[test]
 fn types_cbor_round_trip() {
-    let nullifier = Nullifier([0xAB; 32]);
+    let nullifier = Nullifier([0xAB; 48]);
     let bytes = grid_core::encode_canonical(&nullifier).unwrap();
     let decoded: Nullifier = grid_core::decode_canonical(&bytes).unwrap();
     assert_eq!(nullifier, decoded);
 
-    let commitment = NoteCommitment([0xCD; 32]);
+    let commitment = NoteCommitment([0xCD; 48]);
     let bytes = grid_core::encode_canonical(&commitment).unwrap();
     let decoded: NoteCommitment = grid_core::decode_canonical(&bytes).unwrap();
     assert_eq!(commitment, decoded);
@@ -83,14 +83,13 @@ fn types_cbor_round_trip() {
 #[test]
 fn spend_transaction_cbor_round_trip() {
     let tx = SpendTransaction {
-        input_commitment: NoteCommitment([1; 32]),
-        nullifier: Nullifier([2; 32]),
+        input_commitment: NoteCommitment([1; 48]),
+        nullifier: Nullifier([2; 48]),
         outputs: vec![NoteOutput {
-            commitment: NoteCommitment([3; 32]),
+            commitment: NoteCommitment([3; 48]),
             encrypted_data: vec![4, 5, 6],
         }],
         proof: vec![7, 8, 9],
-        public_signals: vec![[10; 32]],
     };
     let bytes = grid_core::encode_canonical(&tx).unwrap();
     let decoded: SpendTransaction = grid_core::decode_canonical(&bytes).unwrap();
@@ -139,11 +138,10 @@ fn finality_certificate_cbor_round_trip() {
 #[test]
 fn zone_message_cbor_round_trip() {
     let tx = SpendTransaction {
-        input_commitment: NoteCommitment([0; 32]),
-        nullifier: Nullifier([0x11; 32]),
+        input_commitment: NoteCommitment([0; 48]),
+        nullifier: Nullifier([0x11; 48]),
         outputs: vec![],
         proof: vec![],
-        public_signals: vec![],
     };
     let msg = ZephyrZoneMessage::SubmitSpend(tx);
     let bytes = grid_core::encode_canonical(&msg).unwrap();
@@ -154,7 +152,7 @@ fn zone_message_cbor_round_trip() {
 #[test]
 fn consensus_message_cbor_round_trip() {
     let msg = ZephyrConsensusMessage::Reject(SpendReject {
-        nullifier: Nullifier([0x11; 32]),
+        nullifier: Nullifier([0x11; 48]),
         reason: RejectReason::DuplicateNullifier,
     });
     let bytes = grid_core::encode_canonical(&msg).unwrap();

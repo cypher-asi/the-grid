@@ -70,11 +70,10 @@ mod tests {
 
     fn dummy_spend(nullifier_byte: u8) -> SpendTransaction {
         SpendTransaction {
-            input_commitment: NoteCommitment([0; 32]),
-            nullifier: Nullifier([nullifier_byte; 32]),
+            input_commitment: NoteCommitment([0; 48]),
+            nullifier: Nullifier([nullifier_byte; 48]),
             outputs: vec![],
             proof: vec![],
-            public_signals: vec![],
         }
     }
 

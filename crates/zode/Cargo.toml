@@ -2,6 +2,7 @@
 name = "zode"
 version = "0.2.0"
 edition = "2021"
+rust-version.workspace = true
 description = "ZODE — ties together storage, network, proof, and programs"
 
 [dependencies]
@@ -17,7 +18,7 @@ grid-services-identity = { path = "../grid-services/identity" }
 grid-services-interlink = { path = "../grid-services/interlink" }
 grid-services-zephyr = { path = "../grid-services/zephyr" }
 grid-proof = { path = "../grid-proof" }
-grid-proof-groth16 = { path = "../grid-proof-groth16" }
+grid-proof-stark = { path = "../grid-proof-stark" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 tracing = "0.1"
 thiserror = "2"

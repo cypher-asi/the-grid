@@ -4,7 +4,6 @@ use zid::MachineKeyCapabilities;
 
 mod envelope;
 mod padding;
-mod poseidon;
 mod sector;
 
 fn test_aad(program_id: &ProgramId, sector_id: &SectorId) -> Vec<u8> {

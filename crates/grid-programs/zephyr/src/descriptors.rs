@@ -193,7 +193,7 @@ impl ZephyrSpendDescriptor {
         Self {
             name: "zephyr/spend".to_owned(),
             version: 1,
-            proof_system: ProofSystem::Groth16,
+            proof_system: ProofSystem::Stark,
         }
     }
 
@@ -221,11 +221,6 @@ impl ZephyrSpendDescriptor {
                 FieldDef {
                     key: "proof".into(),
                     value_type: CborType::ByteString,
-                    optional: false,
-                },
-                FieldDef {
-                    key: "public_signals".into(),
-                    value_type: CborType::Array,
                     optional: false,
                 },
             ],

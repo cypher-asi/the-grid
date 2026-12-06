@@ -6,11 +6,22 @@ use subtle::ConstantTimeEq;
 use crate::writer::WriterSignature;
 use crate::{ChannelMode, ErrorCode, ProgramId, ProofSystem, SectorId};
 
-/// Maximum entries in a single batch request.
+/// Maximum entries in a single batch request (append, log length) and in
+/// one read-log page.
 pub const MAX_BATCH_ENTRIES: usize = 64;
 
-/// Maximum total payload bytes in a single batch request (4 MB).
-pub const MAX_BATCH_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum bytes a batch append may carry: every entry, shape proof and
+/// writer signature counted ([`SectorBatchAppendEntry::payload_bytes`]).
+///
+/// 3.5 MiB leaves room for framing under the 4 MiB z2z `MAX_MESSAGE`. A
+/// STARK-proved entry costs about 340 KiB (proof, blob and writer), so about
+/// 10 proved entries fit in one batch.
+pub const MAX_BATCH_PAYLOAD_BYTES: usize = 3584 * 1024;
+
+/// Largest accepted `ShapeProof::proof_bytes`, checked before the proof is
+/// decoded. STARK shape proofs measure 320 to 326 KiB (p5-shape-b, with the
+/// range and layout columns); this allows about 23% on top.
+pub const MAX_SHAPE_PROOF_BYTES: usize = 400 * 1024;
 
 // ---------------------------------------------------------------------------
 // Newtype wrappers for ShapeProof hash fields
@@ -68,7 +79,8 @@ macro_rules! define_hash_newtype {
 }
 
 define_hash_newtype!(
-    /// `Poseidon(ciphertext)` — 32-byte binding anchor for shape proofs.
+    /// Poseidon2 hash of a sealed entry and its program and sector ids — the
+    /// 48-byte binding anchor of a STARK shape proof.
     CiphertextHash
 );
 
@@ -81,21 +93,25 @@ define_hash_newtype!(
 // Shape proof — binds ZK proof to stored ciphertext
 // ---------------------------------------------------------------------------
 
-/// A shape proof attesting that encrypted sector content conforms to a
-/// program's field schema. Carries the Groth16 proof bytes and the
-/// public inputs needed for verification.
+/// A shape proof attesting that an encrypted entry is a well-formed
+/// encryption, under some key, bound to its program and sector.
+///
+/// The verifier recomputes every public input from the entry and the
+/// request; the fields here only have to agree with it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShapeProof {
     pub proof_system: ProofSystem,
-    /// `Poseidon(ciphertext)` — 32 bytes. The binding anchor: the Zode
-    /// independently hashes the received ciphertext and checks equality.
+    /// 48 bytes. The binding anchor: the zode hashes the received entry
+    /// with the program and sector ids itself and checks equality.
     pub ciphertext_hash: CiphertextHash,
-    /// Groth16 proof bytes (128 bytes on BN254).
+    /// STARK proof bytes, at most [`MAX_SHAPE_PROOF_BYTES`]. Zodes verify a
+    /// proof on ingest and store it with these bytes emptied.
     #[serde(with = "serde_bytes")]
     pub proof_bytes: Vec<u8>,
-    /// `FieldSchema::schema_hash()` — 32 bytes.
+    /// Hash of the schema the proof shows the plaintext conforms to; empty
+    /// when the statement proves no schema.
     pub schema_hash: SchemaHash,
-    /// Which circuit size bucket was used (1024, 4096, …).
+    /// Nominal plaintext bucket (1024 or 4096); must match the entry size.
     pub size_bucket: u32,
 }
 
@@ -226,6 +242,19 @@ pub struct SectorBatchAppendEntry {
     /// network, RPC or gossip; in-process services may omit it.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub writer: Option<WriterSignature>,
+}
+
+impl SectorBatchAppendEntry {
+    /// Bytes this entry carries: the entry, its proof bytes and its writer
+    /// key and signature.
+    pub fn payload_bytes(&self) -> usize {
+        let proof = self.shape_proof.as_ref().map_or(0, |p| p.proof_bytes.len());
+        let writer = self
+            .writer
+            .as_ref()
+            .map_or(0, |w| w.key.len() + w.signature.len());
+        self.entry.len() + proof + writer
+    }
 }
 
 /// Batch append: multiple entries to different sectors under one program.
@@ -404,8 +433,8 @@ mod tests {
 
     fn sample_shape_proof() -> ShapeProof {
         ShapeProof {
-            proof_system: ProofSystem::Groth16,
-            ciphertext_hash: CiphertextHash(vec![0xAA; 32]),
+            proof_system: ProofSystem::Stark,
+            ciphertext_hash: CiphertextHash(vec![0xAA; 48]),
             proof_bytes: vec![0xBB; 128],
             schema_hash: SchemaHash(vec![0xCC; 32]),
             size_bucket: 4096,
@@ -453,6 +482,24 @@ mod tests {
         let decoded: SectorAppendRequest = decode_canonical(&bytes).expect("decode");
         assert_eq!(req, decoded);
         assert!(decoded.shape_proof.is_none());
+    }
+
+    #[test]
+    fn batch_entry_payload_counts_proof_and_writer() {
+        let mut entry = SectorBatchAppendEntry {
+            sector_id: SectorId::from_bytes(vec![1u8; 16]),
+            entry: vec![0; 100],
+            shape_proof: None,
+            mode: ChannelMode::Encrypted,
+            writer: None,
+        };
+        assert_eq!(entry.payload_bytes(), 100);
+        entry.shape_proof = Some(sample_shape_proof());
+        entry.writer = Some(WriterSignature {
+            key: vec![0; 10],
+            signature: vec![0; 20],
+        });
+        assert_eq!(entry.payload_bytes(), 100 + 128 + 30);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use grid_core::{
-    CborType, ChannelMode, FieldDef, FieldSchema, GridError, ProgramId, ProofSystem, SectorId,
+    CborType, ChannelMode, FieldDef, FieldRows, FieldSchema, FieldValue, FixedLayout, GridError,
+    LayoutField, LayoutKind, ProgramId, ProofSystem, SectorId,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -34,13 +35,13 @@ impl InterlinkDescriptor {
         }
     }
 
-    /// Create the v2 descriptor with Groth16 shape proofs.
+    /// Create the v2 descriptor with STARK shape proofs.
     pub fn v2() -> Self {
         Self {
             name: "interlink".to_owned(),
             version: 2,
             proof_required: true,
-            proof_system: Some(ProofSystem::Groth16),
+            proof_system: Some(ProofSystem::Stark),
         }
     }
 
@@ -70,6 +71,27 @@ impl InterlinkDescriptor {
                     value_type: CborType::UnsignedInt,
                     optional: false,
                 },
+            ],
+        }
+    }
+
+    /// Fixed layout of encrypted v2 messages, whose conformance the STARK
+    /// shape proof shows: `timestamp_ms`, `channel_id` (69 B),
+    /// `sender_did` (69 B), then `content` in the rest of the bucket.
+    pub fn fixed_layout() -> FixedLayout {
+        let field = |key: &str, kind| LayoutField {
+            key: key.into(),
+            kind,
+            optional: false,
+        };
+        FixedLayout {
+            name: "interlink".into(),
+            version: 1,
+            fields: vec![
+                field("timestamp_ms", LayoutKind::U64),
+                field("channel_id", LayoutKind::Bytes(FieldRows::Fixed(2))),
+                field("sender_did", LayoutKind::Text(FieldRows::Fixed(2))),
+                field("content", LayoutKind::Text(FieldRows::Rest)),
             ],
         }
     }
@@ -198,6 +220,33 @@ impl ZMessage {
             )));
         }
         Ok(bytes)
+    }
+
+    /// The message as a record of [`InterlinkDescriptor::fixed_layout`].
+    pub fn to_layout_values(&self) -> Vec<FieldValue> {
+        vec![
+            FieldValue::U64(self.timestamp_ms),
+            FieldValue::Bytes(self.channel_id.as_bytes().to_vec()),
+            FieldValue::Text(self.sender_did.clone()),
+            FieldValue::Text(self.content.clone()),
+        ]
+    }
+
+    /// Rebuild a message from a record of [`InterlinkDescriptor::fixed_layout`].
+    pub fn from_layout_values(values: Vec<FieldValue>) -> Result<Self, GridError> {
+        match <[FieldValue; 4]>::try_from(values) {
+            Ok(
+                [FieldValue::U64(timestamp_ms), FieldValue::Bytes(channel_id), FieldValue::Text(sender_did), FieldValue::Text(content)],
+            ) => Ok(Self {
+                sender_did,
+                channel_id: ChannelId::new(channel_id),
+                content,
+                timestamp_ms,
+            }),
+            _ => Err(GridError::InvalidPayload(
+                "record does not match the Interlink layout".into(),
+            )),
+        }
     }
 
     /// Decode from canonical CBOR bytes.

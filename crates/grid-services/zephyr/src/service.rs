@@ -25,6 +25,7 @@ use crate::committee::my_assigned_zones;
 use crate::config::ZephyrConfig;
 use crate::epoch::EpochManager;
 use crate::gossip::ZephyrGossipHandler;
+use crate::proof::SpendChecker;
 use crate::shared_mempool::SharedMempool;
 
 /// Summary of a finalized block for the metrics / dashboard feed.
@@ -380,13 +381,12 @@ impl Service for ZephyrService {
         }
 
         // Spawn the ingest task (spend submissions only)
-        // Proof verifier is None when skip_proof_verification is set.
-        let ingest_verifier: Option<Arc<crate::proof::SpendProofVerifier>> = None;
+        let proof_check = spend_checker(&self.config)?;
         tokio::spawn(ingest_loop(
             zone_rx,
             topic_to_zone.clone(),
             mempool.clone(),
-            ingest_verifier,
+            proof_check.clone(),
             shutdown.clone(),
         ));
 
@@ -436,7 +436,7 @@ impl Service for ZephyrService {
                 runtime: runtime.clone(),
                 epoch_mgr: epoch_mgr.clone(),
                 nullifier_set,
-                proof_verifier: None,
+                proof_check: proof_check.clone(),
             };
 
             if is_assigned {
@@ -577,13 +577,14 @@ impl Service for ZephyrService {
 /// mempool. This decouples high-volume transaction ingestion from
 /// latency-sensitive consensus round-trips.
 ///
-/// When a `SpendProofVerifier` is provided, each spend proof is verified
-/// before mempool insertion; invalid spends are silently dropped.
+/// Every spend's proof is verified (off the async executor) before it
+/// enters the mempool; invalid spends are dropped, so a leader only
+/// proposes verified transactions.
 async fn ingest_loop(
     mut zone_rx: mpsc::Receiver<(String, ZephyrZoneMessage)>,
     topic_to_zone: HashMap<String, u32>,
     mempool: SharedMempool,
-    proof_verifier: Option<Arc<crate::proof::SpendProofVerifier>>,
+    proof_check: Option<Arc<SpendChecker>>,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
     loop {
@@ -623,12 +624,9 @@ async fn ingest_loop(
                     }
                 }
                 for (zone_id, txs) in zone_buckets {
-                    let verified: Vec<_> = if let Some(ref verifier) = proof_verifier {
-                        txs.into_iter()
-                            .filter(|tx| verify_spend_proof(verifier, tx))
-                            .collect()
-                    } else {
-                        txs
+                    let verified = match &proof_check {
+                        Some(checker) => verify_batch(checker, txs).await,
+                        None => txs,
                     };
                     mempool.insert_batch(zone_id, verified);
                 }
@@ -637,23 +635,46 @@ async fn ingest_loop(
     }
 }
 
-/// Verify a single spend transaction's Groth16 proof.
-fn verify_spend_proof(
-    verifier: &crate::proof::SpendProofVerifier,
-    tx: &grid_programs_zephyr::SpendTransaction,
-) -> bool {
-    let signals: Result<Vec<ark_bn254::Fr>, _> = tx
-        .public_signals
-        .iter()
-        .map(|b| {
-            use ark_serialize::CanonicalDeserialize;
-            ark_bn254::Fr::deserialize_compressed(&b[..]).map_err(|_| ())
-        })
-        .collect();
-    let Ok(signals) = signals else {
-        return false;
-    };
-    verifier.verify(&tx.proof, &signals).is_ok()
+/// Keep the spends of `txs` whose proofs verify.
+async fn verify_batch(
+    checker: &Arc<SpendChecker>,
+    txs: Vec<grid_programs_zephyr::SpendTransaction>,
+) -> Vec<grid_programs_zephyr::SpendTransaction> {
+    let checker = Arc::clone(checker);
+    let total = txs.len();
+    let verified = tokio::task::spawn_blocking(move || {
+        txs.into_iter()
+            .filter(|tx| checker.check(tx))
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    if verified.len() < total {
+        debug!(
+            dropped = total - verified.len(),
+            "dropped spends with invalid proofs"
+        );
+    }
+    verified
+}
+
+/// The spend proof checker, unless the config skips verification in a
+/// build that allows it.
+pub(crate) fn spend_checker(
+    config: &ZephyrConfig,
+) -> Result<Option<Arc<SpendChecker>>, ServiceError> {
+    if config.skip_proof_verification {
+        if cfg!(feature = "test-skip-proof-verification") {
+            warn!("spend proof verification is OFF (test-skip-proof-verification build)");
+            return Ok(None);
+        }
+        return Err(ServiceError::Startup(
+            "skip_proof_verification needs a test-skip-proof-verification build".into(),
+        ));
+    }
+    SpendChecker::new()
+        .map(|checker| Some(Arc::new(checker)))
+        .map_err(|e| ServiceError::Startup(format!("spend verifier: {e}")))
 }
 
 /// Lightweight fan-out task: reads from the shared consensus and global
@@ -864,5 +885,23 @@ mod tests {
         let m = svc.metrics();
         assert!(m.is_object());
         assert_eq!(m["current_epoch"], 0);
+    }
+
+    #[test]
+    fn proof_verification_is_on_by_default_and_skipping_needs_the_test_feature() {
+        let config = ZephyrConfig::default();
+        assert!(!config.skip_proof_verification);
+        assert!(matches!(spend_checker(&config), Ok(Some(_))));
+
+        let skipping = ZephyrConfig {
+            skip_proof_verification: true,
+            ..ZephyrConfig::default()
+        };
+        let result = spend_checker(&skipping);
+        if cfg!(feature = "test-skip-proof-verification") {
+            assert!(matches!(result, Ok(None)));
+        } else {
+            assert!(matches!(result, Err(ServiceError::Startup(_))));
+        }
     }
 }

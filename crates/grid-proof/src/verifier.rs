@@ -1,50 +1,58 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use grid_core::{Cid, ProgramId, ProofSystem};
+use grid_core::{Cid, FixedLayout, ProgramId, ProofSystem, SectorId, ShapeProof};
 
 use crate::ProofError;
 
-/// Marker type returned on successful proof verification, binding the
-/// proof result to the verified content and program.
+/// What a shape proof is checked against: everything public about one
+/// append, taken from the request, never from the proof.
+#[derive(Debug, Clone, Copy)]
+pub struct ShapeStatement<'a> {
+    pub program_id: &'a ProgramId,
+    pub sector_id: &'a SectorId,
+    /// The stored entry (the sealed ciphertext).
+    pub entry: &'a [u8],
+    /// The record layout the program requires the plaintext to conform to,
+    /// from the program's rules; `None` proves no schema.
+    pub layout: Option<&'a FixedLayout>,
+}
+
+/// Returned on successful verification, naming what was verified.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedSector {
     pub cid: Cid,
     pub program_id: ProgramId,
-    pub version: u64,
 }
 
-/// Pluggable Valid-Sector proof verification.
+impl VerifiedSector {
+    /// The verified identity of `statement`.
+    pub fn of(statement: &ShapeStatement<'_>) -> Self {
+        Self {
+            cid: Cid::from_ciphertext(statement.entry),
+            program_id: *statement.program_id,
+        }
+    }
+}
+
+/// Shape proof verification for one proof system.
 ///
-/// Programs may require that stored sectors are accompanied by a proof
-/// the sector is valid. Verifier implementations check proofs bound to
-/// `(cid, program_id, version)` using per-program verifier keys.
-///
-/// No concrete ZK system is mandated — only this trait and its error types.
+/// An implementation recomputes every public input from the
+/// [`ShapeStatement`] and treats the fields of the [`ShapeProof`] as claims
+/// that must agree with them. It never panics on malformed input.
 pub trait ProofVerifier: Send + Sync {
-    /// Verify that `proof` is valid for the given sector identity.
-    ///
-    /// * `cid` — content identifier of the stored ciphertext.
-    /// * `program_id` — the program this sector belongs to.
-    /// * `version` — the sector version.
-    /// * `proof` — opaque proof bytes produced by the client.
-    /// * `payload_context` — optional binding data (e.g. ciphertext hash
-    ///   or public commitment) to tie the proof to the stored payload
-    ///   without revealing plaintext.
+    /// Verify `proof` for `statement`.
     fn verify(
         &self,
-        cid: &Cid,
-        program_id: &ProgramId,
-        version: u64,
-        proof: &[u8],
-        payload_context: Option<&[u8]>,
+        statement: &ShapeStatement<'_>,
+        proof: &ShapeProof,
     ) -> Result<VerifiedSector, ProofError>;
 }
 
 /// Registry of proof verifiers keyed by `ProofSystem`.
 ///
-/// The Zode looks up the correct verifier for each program's
-/// `proof_system` and delegates verification to it.
+/// The zode looks up the verifier for the system the *program* requires; a
+/// proof claiming a different system is rejected before any verifier runs.
 pub struct ProofVerifierRegistry {
     verifiers: HashMap<ProofSystem, Arc<dyn ProofVerifier>>,
 }
@@ -61,23 +69,27 @@ impl ProofVerifierRegistry {
         self.verifiers.insert(system, verifier);
     }
 
-    /// Look up and run the verifier for `system`.
+    /// Verify `proof` with the verifier for `required`, the system the
+    /// program requires.
     pub fn verify(
         &self,
-        system: &ProofSystem,
-        cid: &Cid,
-        program_id: &ProgramId,
-        version: u64,
-        proof: &[u8],
-        payload_context: Option<&[u8]>,
+        required: ProofSystem,
+        statement: &ShapeStatement<'_>,
+        proof: &ShapeProof,
     ) -> Result<VerifiedSector, ProofError> {
-        let verifier = self
-            .verifiers
-            .get(system)
-            .ok_or_else(|| ProofError::VerifierNotFound {
-                proof_system: format!("{system:?}"),
-            })?;
-        verifier.verify(cid, program_id, version, proof, payload_context)
+        if proof.proof_system != required {
+            return Err(ProofError::WrongProofSystem {
+                required: format!("{required:?}"),
+                found: format!("{:?}", proof.proof_system),
+            });
+        }
+        let verifier =
+            self.verifiers
+                .get(&required)
+                .ok_or_else(|| ProofError::VerifierNotFound {
+                    proof_system: format!("{required:?}"),
+                })?;
+        verifier.verify(statement, proof)
     }
 
     /// Check whether a verifier is registered for the given system.
