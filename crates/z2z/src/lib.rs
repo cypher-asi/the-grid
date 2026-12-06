@@ -10,10 +10,12 @@
 #![warn(missing_docs)]
 
 pub mod addr;
+pub mod clock;
 mod crypto;
 pub mod error;
 pub mod handshake;
 pub mod identity;
+mod limits;
 pub mod record;
 pub mod tcp;
 

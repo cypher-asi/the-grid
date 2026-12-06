@@ -1,6 +1,7 @@
 //! The one error type of the crate.
 
 use crate::identity::NodeId;
+use crate::reqres::Refusal;
 
 /// Everything that can go wrong in z2z. Any error on a connection closes it.
 #[derive(Debug, thiserror::Error)]
@@ -92,6 +93,18 @@ pub enum Error {
     /// A DNS name did not resolve to any address.
     #[error("could not resolve {0}")]
     Resolve(String),
+    /// There is no connection to this peer.
+    #[error("not connected to {0}")]
+    NotConnected(NodeId),
+    /// The peer answered a request with an error response.
+    #[error("request refused: {0:?}")]
+    Refused(Refusal),
+    /// A local limit was hit (connections, requests in flight, caches).
+    #[error("limit reached: {0}")]
+    Limit(&'static str),
+    /// The peer is temporarily banned.
+    #[error("peer {0} is banned")]
+    Banned(NodeId),
 }
 
 impl Error {
