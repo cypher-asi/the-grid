@@ -297,5 +297,8 @@ pub fn default_program_rules() -> HashMap<ProgramId, ProgramRules> {
 
 /// Schemas of Interlink public entries.
 fn interlink_public_schemas() -> Vec<FieldSchema> {
-    vec![InterlinkDescriptor::field_schema()]
+    vec![
+        InterlinkDescriptor::field_schema(),
+        grid_programs_interlink::ChannelKeyRecord::field_schema(),
+    ]
 }

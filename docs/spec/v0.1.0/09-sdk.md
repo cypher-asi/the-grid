@@ -1,5 +1,12 @@
 # The Grid v0.1.0 — SDK (client)
 
+> **Changed in PQ hardening Phase 3.** Every sector append (direct, batch and gossip) carries a
+> `mode` (`1` = encrypted, `2` = public) and, unless it comes from a service inside the receiving
+> node, an ML-DSA-87 writer signature. ReadLog returns the writers. See
+> [16-sector-append-protocol.md](16-sector-append-protocol.md) and the
+> [Phase 3 record](../../security/pq-hardening-plan.md#phase-3-record). Ed25519-based identities and
+> the Ed25519-only verification fallback no longer exist.
+
 ## Purpose
 
 The **grid-sdk** crate is the **client SDK**: manage identity and machine keys, connect to Zodes, compute program_id and topic, encrypt sectors, sign operations, optionally generate Valid-Sector proofs, upload to R Zodes, fetch by CID, and manage heads. It includes built-in ZID and Interlink helpers. The SDK wraps `zid`, `grid-net`, `grid-crypto`, `grid-proof`, and program crates; it does **not** use RocksDB.

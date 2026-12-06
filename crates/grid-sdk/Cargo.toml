@@ -19,4 +19,5 @@ thiserror = "2"
 rand_core = { version = "0.6", features = ["getrandom"] }
 
 [dev-dependencies]
+zid = { workspace = true, features = ["testkit"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }

@@ -6,6 +6,7 @@ mod components;
 mod helpers;
 mod identity;
 mod interlink;
+mod interlink_auth;
 mod profile;
 mod render;
 mod render_detail;

@@ -3,7 +3,6 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use grid_core::{ProgramId, SectorId};
-use grid_crypto::SectorKey;
 use grid_programs_interlink::interlink::ChannelId;
 use grid_service::ServiceId;
 use zode::ZodeStatus;
@@ -205,18 +204,12 @@ pub(crate) struct InterlinkState {
     pub messages: Vec<DisplayMessage>,
     pub seen_messages: HashSet<u64>,
     pub compose: String,
-    pub sector_key: Option<SectorKey>,
     pub machine_did: String,
     pub signing_keypair: Option<Arc<zid::MachineKeyPair>>,
     pub channel_id: Option<ChannelId>,
     pub program_id: Option<ProgramId>,
     /// Per-channel sector ID (one sector per channel in append model).
     pub sector_id: Option<SectorId>,
-    pub prover: Option<Box<grid_proof_groth16::Groth16ShapeProver>>,
-    /// Receives the prover once background loading completes.
-    pub prover_rx: Option<
-        tokio::sync::mpsc::Receiver<Result<Box<grid_proof_groth16::Groth16ShapeProver>, String>>,
-    >,
     /// Earliest log index that has been loaded into `messages`.
     /// When > 0 there is older history available to lazy-load.
     pub earliest_loaded_index: u64,
@@ -235,14 +228,11 @@ impl InterlinkState {
             messages: Vec::new(),
             seen_messages: HashSet::new(),
             compose: String::new(),
-            sector_key: None,
             machine_did: String::new(),
             signing_keypair: None,
             channel_id: None,
             program_id: None,
             sector_id: None,
-            prover: None,
-            prover_rx: None,
             earliest_loaded_index: 0,
             error: Some(msg.to_string()),
             initialized: true,

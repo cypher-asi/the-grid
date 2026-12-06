@@ -1,4 +1,6 @@
-use grid_core::{CborType, FieldDef, FieldSchema, GridError, ProgramId, ProofSystem, SectorId};
+use grid_core::{
+    CborType, ChannelMode, FieldDef, FieldSchema, GridError, ProgramId, ProofSystem, SectorId,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -122,21 +124,23 @@ impl ChannelId {
         &self.0
     }
 
-    /// Derive the SectorId for this channel.
+    /// Derive the SectorId for this channel in `mode`.
     ///
-    /// `SectorId = SHA-256("interlink/channel/" || channel_id_bytes)`.
-    pub fn sector_id(&self) -> SectorId {
-        sector_id_for_channel(self)
+    /// `SectorId = SHA-256("interlink/channel/" || mode || channel_id_bytes)`.
+    pub fn sector_id(&self, mode: ChannelMode) -> SectorId {
+        sector_id_for_channel(self, mode)
     }
 }
 
 /// Derive a deterministic SectorId from a ChannelId.
 ///
-/// Uses `SHA-256("interlink/channel/" || channel_id_bytes)` to produce a
-/// fixed-size sector identifier.
-pub fn sector_id_for_channel(channel_id: &ChannelId) -> SectorId {
+/// Uses `SHA-256("interlink/channel/" || mode || channel_id_bytes)`. The
+/// mode is part of the id, so a channel's public and encrypted sectors never
+/// coincide.
+pub fn sector_id_for_channel(channel_id: &ChannelId, mode: ChannelMode) -> SectorId {
     let mut hasher = Sha256::new();
     hasher.update(CHANNEL_SECTOR_PREFIX);
+    hasher.update([mode.as_u8()]);
     hasher.update(channel_id.as_bytes());
     let hash: [u8; 32] = hasher.finalize().into();
     SectorId::from_bytes(hash.to_vec())
@@ -144,15 +148,17 @@ pub fn sector_id_for_channel(channel_id: &ChannelId) -> SectorId {
 
 /// Derive a unique write-once SectorId for a single chat message.
 ///
-/// `SHA-256("interlink/msg/" || channel_id || "/" || timestamp_ms_le || "/" || sender_did)`.
+/// `SHA-256("interlink/msg/" || mode || channel_id || "/" || timestamp_ms_le || "/" || sender_did)`.
 /// Practically collision-free: unique per sender per millisecond per channel.
 pub fn sector_id_for_message(
     channel_id: &ChannelId,
+    mode: ChannelMode,
     timestamp_ms: u64,
     sender_did: &str,
 ) -> SectorId {
     let mut hasher = Sha256::new();
     hasher.update(MESSAGE_SECTOR_PREFIX);
+    hasher.update([mode.as_u8()]);
     hasher.update(channel_id.as_bytes());
     hasher.update(b"/");
     hasher.update(timestamp_ms.to_le_bytes());

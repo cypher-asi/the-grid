@@ -1,5 +1,12 @@
 # The Grid v0.1.0 — Protocol (v1)
 
+> **Changed in PQ hardening Phase 3.** Every sector append (direct, batch and gossip) carries a
+> `mode` (`1` = encrypted, `2` = public) and, unless it comes from a service inside the receiving
+> node, an ML-DSA-87 writer signature. ReadLog returns the writers. See
+> [16-sector-append-protocol.md](16-sector-append-protocol.md) and the
+> [Phase 3 record](../../security/pq-hardening-plan.md#phase-3-record). Ed25519-based identities and
+> the Ed25519-only verification fallback no longer exist.
+
 ## Purpose
 
 This document defines the v1 protocol: message types, wire format, transport (how store/fetch are sent), discovery, replication semantics, and cryptographic authentication. Implemented in `grid-net` (wire) and used by `zode` and `grid-sdk`.

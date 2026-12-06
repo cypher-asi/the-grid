@@ -9,7 +9,7 @@ refer back to them.
 | --- | --- | --- |
 | 1 | Containment and guard rails | Done (see [Phase 1 record](#phase-1-record)) |
 | 2 | Close exploitable bugs | Done (see [Phase 2 record](#phase-2-record)) |
-| 3 | PQ identity and data crypto | Not started |
+| 3 | PQ identity and data crypto | Done (see [Phase 3 record](#phase-3-record)) |
 | 4 | z2z replaces libp2p | Not started |
 | 5 | Hash-based proofs replace Groth16 | Not started. The p5-stark-spike is done and landed (q4): see `docs/security/p5-stark-spike.md` and [Phase 5 decisions](#phase-5-decisions-settled-before-the-phase) |
 | 6 | Simplify, document, verify | Not started |
@@ -521,6 +521,80 @@ time. The fix replaces it with a constant-time Barrett reduction and ships in ml
   on the upstream crate, so a PQ-only break there would break other users. Phase 3 brings zid into
   this workspace as `crates/zid`, a PQ-only fork, and points `[workspace.dependencies] zid` at it.
   Upstream zid is left untouched.
+
+## Phase 3 record
+
+### What landed
+
+- **p3-zid:** `crates/zid` is a post-quantum-only fork (v0.3.0) of zid, and
+  `[workspace.dependencies] zid` points at it; upstream zid is untouched.
+  - ML-DSA-87 signatures (`ml-dsa =0.1.2`, which contains the RUSTSEC-2025-0144 fix) and
+    ML-KEM-1024 encapsulation (`ml-kem =0.3.4`), both pinned exactly. Hedged signing with OS
+    randomness.
+  - Every encoding is tagged and decoded strictly: `Signature` (algorithm byte + 4,627 bytes),
+    `IdentityVerifyingKey` (algorithm byte + 2,592 bytes), `MachinePublicKey` (version 1 ||
+    ML-DSA-87 key || ML-KEM-1024 key || capabilities u32 LE || epoch u64 LE, 4,173 bytes) and
+    `EncapBundle` (algorithm byte + 1,568 bytes).
+  - A DID is `did:zid:` + base58 of the 32-byte fingerprint SHA3-256("zid:fingerprint:v2" ||
+    algorithm || ML-DSA-87 key). Fingerprints compare in constant time.
+  - HKDF-SHA-512 with `zid:v2:*` labels; seeds, keys and shared secrets are zeroized.
+  - The testkit is a dev-dependency only; zode-bin no longer enables it.
+  - `cargo tree -p zid -e normal` links no ed25519, x25519 or curve25519 crate. The
+    RUSTSEC-2025-0144 ignore and the zid `allow-git` entry are gone from `deny.toml`.
+- **p3-envelopes:** `KeyEnvelopeEntry` (suite 1) wraps a sector key with ML-KEM-1024,
+  HKDF-SHA-512 (bound to program, sector, both fingerprints and the KEM ciphertext) and
+  XChaCha20-Poly1305, and carries the sender's ML-DSA-87 signature over every field. Unwrap
+  checks suite, fingerprints and signature before decapsulating. Constant-time comparisons for
+  ids, hashes, tags and fingerprints; `decode_canonical` rejects trailing bytes and any
+  non-canonical encoding (`decode_cbor_lenient` is used only for Zephyr global gossip, whose
+  `#[serde(default)]` fields peers may omit).
+- **p3-write-auth and p3-channel-modes:** every append names a `ChannelMode` (encrypted or
+  public) and carries an ML-DSA-87 writer signature over the program, mode, sector and entry
+  (`docs/spec/v0.1.0/16-sector-append-protocol.md`). The zode (`crates/zode/src/sector_handler/`)
+  enforces, on direct, batch and gossip appends: allowed modes per program, the writer signature,
+  the write policy (`OwnerOnly` for ZID: own sector `SHA-256("did/" || DID)` and, for public
+  records, `owner_did` = writer with a matching `owner_key`; `Authenticated` for Interlink),
+  shape proofs for encrypted entries, and schema checks with no proof for public entries. Writers
+  are stored, counted against the quota and returned by ReadLog. Interlink sector ids bind the
+  mode. The SDK only appends `SectorCiphertext` to encrypted channels
+  (`sector_append_encrypted`), signs every append, and verifies writers against the message's
+  `sender_did`.
+- **p3-interlink:** `grid_programs_interlink::channel_keys` gives an encrypted channel a random
+  key, wrapped to each member with a signed `KeyEnvelopeEntry` inside a `ChannelKeyRecord`
+  published as a public entry by the creator. The constant-derived Interlink test key is deleted;
+  the shared test channel is now a public channel with signed messages.
+- **p3-vault:** `crates/zode-bin/src/vault/`. Format v2 is a 58-byte header (`ZVLT`, version 2,
+  KDF id 1 = Argon2id v0x13, m/t/p costs, 16-byte salt, 24-byte nonce) followed by the
+  XChaCha20-Poly1305 ciphertext; the header is the associated data. Defaults are 128 MiB, 3 passes,
+  1 lane; files outside 64 MiB-4 GiB, 2-20 passes or 1-16 lanes are refused before Argon2 runs. The
+  vault stores the 32-byte root key, not Shamir shares; shares are made only on export and used
+  only for recovery. Passwords live in `Zeroizing<String>` and are cleared after use; the session
+  keeps the derived key, not the password. Files are written 0600 through a temp file and rename.
+  Old vaults are refused with a message to recover from shares.
+
+### Tests for the done criteria
+
+- zid links no elliptic-curve crate (`cargo tree`), and `crates/zid/tests/it` covers strict
+  decoding, signatures, encapsulation, DIDs and derivation.
+- Unsigned or wrongly signed appends are rejected on the direct, batch and gossip paths, in both
+  modes (`crates/zode/src/sector_handler/tests/write_auth.rs`, `modes.rs`, `owner.rs`).
+- A non-member cannot decrypt an encrypted channel
+  (`crates/grid-programs/interlink/src/channel_keys_tests.rs`), and anyone can read and verify a
+  public one (`crates/grid-sdk/src/sector.rs` tests).
+
+### Decisions
+
+- **Messages lose their inner signatures.** An ML-DSA-87 signature (4,627 bytes) does not fit the
+  4 KB Groth16 bucket, so `ZMessage` and `ZidMessage` drop `signature`; the append's writer
+  signature authenticates them, and `ZidMessage` publishes the full `owner_key`.
+- **Local service appends may omit the writer** until Phase 4 gives the node its own ML-DSA key.
+  They never come from the network or RPC.
+- **The shared Interlink test channel became public**, because its old key was derived from a
+  public constant. Creating, joining and adding members to encrypted channels in the zode-bin UI
+  is not built yet; the library (`channel_keys`) and its tests are. It is picked up with the
+  grid-net adapter in Phase 4, when channels move to z2z.
+- **Spec docs carry a Phase 3 note**; the full rewrite of the v0.1.0 specs is p6-docs.
+- **Clean break:** stored entries and vaults from before Phase 3 are not migrated.
 
 ## Phase 5 decisions (settled before the phase)
 
