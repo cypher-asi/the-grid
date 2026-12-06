@@ -25,6 +25,7 @@ use grid_core::{
 };
 use grid_proof::ProofVerifierRegistry;
 use grid_storage::{SectorStore, StorageError};
+use subtle::ConstantTimeEq;
 use tracing::warn;
 
 use crate::config::{SectorFilter, SectorLimitsConfig};
@@ -366,7 +367,11 @@ impl<S: SectorStore> SectorRequestHandler<S> {
         let actual_ct_hash = grid_crypto::poseidon_ciphertext_hash(entry)
             .map_err(|_| GossipRejectReason::CiphertextMalformed)?;
 
-        if actual_ct_hash.as_slice() != &*shape_proof.ciphertext_hash {
+        if !bool::from(
+            actual_ct_hash
+                .as_slice()
+                .ct_eq(&shape_proof.ciphertext_hash),
+        ) {
             return Err(GossipRejectReason::CiphertextHashMismatch);
         }
 

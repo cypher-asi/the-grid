@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
+use subtle::{Choice, ConstantTimeEq};
 
 use crate::GridError;
 
@@ -8,7 +9,7 @@ use crate::GridError;
 ///
 /// Hex-encoded in APIs and logs. Deterministic: the same descriptor always
 /// produces the same ProgramId.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ProgramId(#[serde(with = "serde_bytes")] [u8; 32]);
 
@@ -54,5 +55,26 @@ impl fmt::Debug for ProgramId {
 impl fmt::Display for ProgramId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.to_hex())
+    }
+}
+
+impl ConstantTimeEq for ProgramId {
+    fn ct_eq(&self, other: &Self) -> Choice {
+        self.0.ct_eq(&other.0)
+    }
+}
+
+/// Constant time, like every hash comparison in this crate.
+impl PartialEq for ProgramId {
+    fn eq(&self, other: &Self) -> bool {
+        self.ct_eq(other).into()
+    }
+}
+
+impl Eq for ProgramId {}
+
+impl std::hash::Hash for ProgramId {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
     }
 }

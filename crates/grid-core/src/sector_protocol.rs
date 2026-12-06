@@ -17,9 +17,30 @@ pub const MAX_BATCH_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 macro_rules! define_hash_newtype {
     ($(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
-        #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[derive(Debug, Clone, Serialize, Deserialize)]
         #[serde(transparent)]
         pub struct $name(#[serde(with = "serde_bytes")] pub Vec<u8>);
+
+        impl subtle::ConstantTimeEq for $name {
+            fn ct_eq(&self, other: &Self) -> subtle::Choice {
+                subtle::ConstantTimeEq::ct_eq(self.0.as_slice(), other.0.as_slice())
+            }
+        }
+
+        /// Constant time over the bytes (lengths are not secret).
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                subtle::ConstantTimeEq::ct_eq(self, other).into()
+            }
+        }
+
+        impl Eq for $name {}
+
+        impl std::hash::Hash for $name {
+            fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+                self.0.hash(state);
+            }
+        }
 
         impl Deref for $name {
             type Target = [u8];
@@ -414,5 +435,14 @@ mod tests {
         let decoded: GossipSectorAppend = decode_canonical(&bytes).expect("decode");
         assert_eq!(gossip, decoded);
         assert!(decoded.shape_proof.is_some());
+    }
+
+    #[test]
+    fn hash_newtype_equality_compares_bytes_and_length() {
+        let hash = CiphertextHash(vec![0xAA; 32]);
+        assert_eq!(hash, CiphertextHash(vec![0xAA; 32]));
+        assert_ne!(hash, CiphertextHash(vec![0xAB; 32]));
+        assert_ne!(hash, CiphertextHash(vec![0xAA; 31]));
+        assert_ne!(SchemaHash(vec![]), SchemaHash(vec![0]));
     }
 }

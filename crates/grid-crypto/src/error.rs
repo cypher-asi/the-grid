@@ -18,7 +18,21 @@ pub enum CryptoError {
     /// Padding or unpadding failed.
     #[error("padding error: {0}")]
     PaddingError(String),
+    /// A key envelope entry names a suite this crate does not support.
+    #[error("unsupported key envelope suite {0}")]
+    UnsupportedSuite(u8),
+    /// A key envelope entry's sender or recipient fingerprint does not match
+    /// the keys it was opened with.
+    #[error("key envelope sender or recipient does not match the given keys")]
+    EnvelopeKeyMismatch,
+    /// A key envelope entry's signature is malformed or does not verify
+    /// under the sender's key.
+    #[error("key envelope signature invalid")]
+    EnvelopeSignatureInvalid,
+    /// A key envelope entry has a malformed field.
+    #[error("malformed key envelope: {0}")]
+    MalformedEnvelope(&'static str),
     /// Error from the underlying `zid` crate.
-    #[error("neural: {0}")]
+    #[error("zid: {0}")]
     Neural(#[from] zid::CryptoError),
 }
