@@ -3,7 +3,6 @@ use std::sync::{Arc, RwLock};
 
 use grid_core::ProofSystem;
 use grid_net::{format_zode_id, NetworkEvent, NetworkService, OutboundRequestId, ZodeId};
-use grid_programs_interlink::InterlinkDescriptor;
 use grid_proof::{NoopVerifier, ProofVerifierRegistry};
 use grid_proof_groth16::Groth16ShapeVerifier;
 use grid_service::ServiceRegistry;
@@ -175,10 +174,7 @@ impl Zode {
         }
         let proof_registry = Arc::new(proof_registry);
 
-        let mut program_proof_config: HashMap<grid_core::ProgramId, ProofSystem> = HashMap::new();
-        if let Ok(pid) = InterlinkDescriptor::v2().program_id() {
-            program_proof_config.insert(pid, ProofSystem::Groth16);
-        }
+        let program_rules = crate::config::default_program_rules();
 
         let proof_registry_shared = Arc::clone(&proof_registry);
         let sector_handler = Arc::new(SectorRequestHandler::new(
@@ -188,7 +184,7 @@ impl Zode {
             config.sector_filter.clone(),
             Arc::clone(&metrics),
             proof_registry,
-            program_proof_config,
+            program_rules,
         ));
 
         let (topic_tx, topic_rx) = mpsc::channel(512);

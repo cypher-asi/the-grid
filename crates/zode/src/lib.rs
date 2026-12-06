@@ -31,8 +31,8 @@ mod zode;
 
 pub use config::{default_program_ids, DEFAULT_MAX_PER_PROGRAM_BYTES};
 pub use config::{
-    DefaultProgramsConfig, DefaultServicesConfig, SectorFilter, SectorLimitsConfig,
-    ServiceRegistryConfig, ZodeConfig,
+    default_program_rules, AllowedModes, DefaultProgramsConfig, DefaultServicesConfig,
+    ProgramRules, SectorFilter, SectorLimitsConfig, ServiceRegistryConfig, WritePolicy, ZodeConfig,
 };
 pub use error::ZodeError;
 pub use grid_rpc::{validate_bind_addr, RpcConfig};

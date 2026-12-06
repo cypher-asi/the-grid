@@ -186,8 +186,7 @@ fn wrong_sender_public_key_rejected() {
         &f.program_id,
         &f.sector_id,
     )
-    .err()
-    .expect("must fail");
+    .expect_err("must fail");
     assert!(matches!(err, CryptoError::EnvelopeKeyMismatch), "{err:?}");
 }
 
@@ -206,7 +205,7 @@ fn forged_sender_rejected() {
     )
     .expect("wrap");
     forged.sender = f.entry.sender;
-    let err = f.unwrap(&forged).err().expect("must fail");
+    let err = f.unwrap(&forged).expect_err("must fail");
     assert!(
         matches!(err, CryptoError::EnvelopeSignatureInvalid),
         "{err:?}"
@@ -224,8 +223,7 @@ fn wrong_recipient_keypair_rejected() {
         &f.program_id,
         &f.sector_id,
     )
-    .err()
-    .expect("must fail");
+    .expect_err("must fail");
     assert!(matches!(err, CryptoError::EnvelopeKeyMismatch), "{err:?}");
 }
 
@@ -239,8 +237,7 @@ fn wrong_program_rejected() {
         &ProgramId::from([0xAB; 32]),
         &f.sector_id,
     )
-    .err()
-    .expect("must fail");
+    .expect_err("must fail");
     assert!(
         matches!(err, CryptoError::EnvelopeSignatureInvalid),
         "{err:?}"
@@ -258,8 +255,7 @@ fn wrong_sector_rejected() {
             &f.program_id,
             &SectorId::from_bytes(sector),
         )
-        .err()
-        .expect("must fail");
+        .expect_err("must fail");
         assert!(
             matches!(err, CryptoError::EnvelopeSignatureInvalid),
             "{err:?}"
