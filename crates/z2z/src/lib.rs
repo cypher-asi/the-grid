@@ -6,7 +6,10 @@
 //! rekeying, and one TCP transport; on top of those, [`Node`] runs one task
 //! group per connection with keepalives, request/response with timeouts and
 //! per-peer limits, and signed channel messages with bounded forwarding,
-//! strikes and bans. Every buffer, queue, cache and length is hard-bounded.
+//! strikes and bans, signed peer records with peer exchange, a bounded peer
+//! store and dial backoff, and relayed connections (the relay server behind
+//! the `relay-server` feature). Every buffer, queue, cache and length is
+//! hard-bounded.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -39,10 +42,10 @@ pub use limits::RateLimit;
 pub use node::{ChannelConfig, Event, Node, NodeConfig, PeersConfig};
 pub use peers::record::PeerRecord;
 pub use peers::store::{Backoff, Inserted, PeerStore};
-pub use relay::RelayConfig;
+pub use record::{RecordReader, RecordWriter, RekeyLimits};
 #[cfg(feature = "relay-server")]
 pub use relay::server::RelayServerConfig;
-pub use record::{RecordReader, RecordWriter, RekeyLimits};
+pub use relay::RelayConfig;
 pub use reqres::{Refusal, Responder, MAX_REQRES_BODY};
 pub use tcp::{dial, dial_with, BoxRead, BoxWrite, Connection, Listener, TcpConfig};
 

@@ -5,14 +5,14 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::addr::Addr;
 use crate::channel::ChannelPolicy;
 use crate::clock::{Clock, SystemClock};
 use crate::error::Error;
 use crate::limits::RateLimit;
-use crate::tcp::TcpConfig;
-use crate::addr::Addr;
 use crate::peers::store::{Backoff, MAX_PEER_RECORDS};
 use crate::relay::RelayConfig;
+use crate::tcp::TcpConfig;
 
 /// Most bootstrap addresses.
 pub const MAX_BOOTSTRAP: usize = 64;
@@ -237,9 +237,13 @@ impl NodeConfig {
         {
             return Err(Error::Config("peer store, bootstrap or advertise bounds"));
         }
-        if p.maintain_interval.is_zero() || p.backoff.base.is_zero() || p.backoff.max < p.backoff.base
+        if p.maintain_interval.is_zero()
+            || p.backoff.base.is_zero()
+            || p.backoff.max < p.backoff.base
         {
-            return Err(Error::Config("peer maintenance interval and backoff must be positive"));
+            return Err(Error::Config(
+                "peer maintenance interval and backoff must be positive",
+            ));
         }
         self.relay.validate()
     }

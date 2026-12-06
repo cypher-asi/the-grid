@@ -123,8 +123,7 @@ application). A socket over either limit is closed at once without a reply.
 - Control messages (protocol `0x0000`, besides rekey records) are one byte: `0x01` keepalive,
   `0x02` close. Anything else closes the connection. A side sends a keepalive after
   `KEEPALIVE` (20 s) without sending and closes the connection after 60 s without receiving a
-  message. Protocols `0x0003` and `0x0004` are ignored until those steps land; an unknown protocol
-  number closes the connection.
+  message. An unknown protocol number closes the connection.
 - Each protocol has its own bounded receive queue per connection; a full queue stops reading,
   which pushes back on the peer through TCP.
 
@@ -190,11 +189,104 @@ application). A socket over either limit is closed at once without a reply.
 
 ## Peers and relay
 
-- A peer record is `{ node_id, addrs, seq, signature }` signed by the node; peers exchange
-  records on connect and on request; the store holds at most 1,024 records with dial backoff.
-- Relay: a client reserves a slot on a relay over a normal z2z connection; peers dial it through
-  the relay and run a full end-to-end z2z handshake inside the relayed stream, so the relay sees
-  only ciphertext. Relayed circuits are capped at 1 hour and 1 GiB.
+### Peer records
+
+A peer record is `{ node_id, key, addrs, seq, signature }`, signed by the node's ML-DSA-87 key.
+The record carries the full verifying key, so a record forwarded by a third party can be verified
+without a connection to its subject. Encoding (integers big-endian):
+
+```text
+version   u8 = 1
+node_id   [32]     must equal the node id (fingerprint) of key
+key       [2592]   ML-DSA-87 verifying key (strict, canonical)
+seq       u64      highest wins; nodes start at wall-clock ms and only increase
+n_addrs   u8       0..=8
+n_addrs × { len u16 (1..=512), address string }
+signature [4627]   ML-DSA-87 (empty context) over "z2z/v1/peer-record" || every byte above
+```
+
+Each address string must be canonical (re-rendering the parsed address gives the same bytes), lead
+to `node_id` (a direct address's node or a relayed address's target) and appear once. Records
+are parsed strictly: a wrong version, length, count, a non-canonical or foreign address, trailing
+bytes, a node id that is not the key's fingerprint or a bad signature rejects the record. A node's
+own record lists its advertised direct addresses (configured, else the bound listen addresses)
+plus one relayed address per live relay reservation; it is re-signed with a higher `seq` when a
+reservation is gained or lost.
+
+### Peer exchange (protocol `0x0003`)
+
+- `0x01` request: exactly one byte.
+- `0x02` records: `count u8 (1..=33)`, then `count × { len u16, record }`. The first record is the
+  sender's own; its node id and key must equal the connection's authenticated peer. Up to 32
+  known records follow (never the receiver's own, never the sender's again).
+
+Each side sends a records message when a connection is set up and in answer to each request.
+Inbound exchange messages are rate limited per connection (burst 4, 1/s; excess is dropped). An
+invalid record or message closes the connection. Records about the receiving node are ignored.
+
+### Peer store and dialing
+
+- The store holds at most 1,024 records keyed by node id. A record replaces a stored one only
+  with a higher `seq`; when full, the record inserted or updated longest ago is evicted.
+- Dial backoff per node id: `1 s × 2^(failures−1)`, capped at 10 min; a connection resets it.
+  Backoff state is bounded by the store capacity.
+- Address filter for addresses learned from peers (ported from `grid-net`): unless private
+  addresses are allowed, only globally routable hosts are dialed. Not routable: IPv4 loopback,
+  private, link-local, unspecified and broadcast; IPv6 loopback, unspecified, unique-local
+  (`fc00::/7`) and link-local (`fe80::/10`); the name `localhost`. Unspecified IPs are never
+  dialed. A relayed address is judged by the relay's host. Addresses are deduplicated.
+- The node keeps up to `target_peers` (default 8; 0 disables) connections: every
+  `maintain_interval` (default 5 s) it dials, at most 8 at a time, bootstrap addresses first and
+  then stored records that are not connected, not banned and not in backoff. There is no default
+  bootstrap list.
+
+### Relay (protocol `0x0004`)
+
+Messages (kind byte first; circuit ids `u64`):
+
+| kind   | name             | direction      | body                          |
+|--------|------------------|----------------|-------------------------------|
+| `0x01` | reserve          | client → relay | —                             |
+| `0x02` | reserve-ok       | relay → client | TTL seconds `u32`             |
+| `0x03` | reserve-err      | relay → client | code `u8`                     |
+| `0x04` | connect          | client → relay | circuit, target node id `[32]`|
+| `0x05` | incoming         | relay → client | circuit, source node id `[32]`|
+| `0x06` | connect-ok       | relay → client | circuit                       |
+| `0x07` | connect-err      | relay → client | circuit, code `u8`            |
+| `0x08` | data-to-relay    | client → relay | circuit, 1..=16,000 bytes     |
+| `0x09` | close-to-relay   | client → relay | circuit                       |
+| `0x0a` | data-from-relay  | relay → client | circuit, 1..=16,000 bytes     |
+| `0x0b` | close-from-relay | relay → client | circuit                       |
+
+Codes: 1 not a relay, 2 limit reached, 3 target has no live reservation or is not connected,
+4 bad request. Ids in `connect` are chosen by the client with the top bit clear; ids in
+`incoming` are chosen by the relay with the top bit set. A malformed message closes the
+connection; data for an unknown circuit is ignored.
+
+- Reservation: a client sends `reserve` over a direct connection to the relay. The relay holds
+  at most `max_reservations` (default 128) live reservations, each for a TTL (default 1 h;
+  renewing is reserving again) and only while that connection is up. Its relayed address is
+  `z2z://<client>@relay/<relay>@<relay host>:<port>`.
+- Connect: the dialer sends `connect(circuit, target)`. If the target holds a live reservation
+  on its current connection and the circuit limits allow (default 256 circuits, 16 per
+  connection), the relay sends `incoming(circuit', source)` to the target and `connect-ok` to
+  the dialer; else `connect-err`.
+- The circuit is a byte stream. The dialer runs the z2z handshake as initiator (expecting
+  `target`) and the target as responder, inside data messages; records follow the same way. The
+  target drops the circuit unless the authenticated initiator equals the `source` the relay
+  named. The relay sees and forwards only handshake messages and ciphertext records; any change
+  makes the handshake or a record fail and the connection close.
+- Caps: a circuit closes (close-from-relay on both legs) after 1 GiB forwarded (both directions
+  summed) or 1 h, and when either leg's connection closes. Closing one end sends close-to-relay.
+- Relayed connections are normal peers: they count against the connection limits, run every
+  protocol, and report the relay's socket address. Bans of a relayed peer cover its node id
+  only, not the relay's IP. Reservations and circuits are refused over relayed connections.
+- The relay server is compiled only with the cargo feature `relay-server` and enabled per node
+  in its configuration; other nodes answer `reserve` and `connect` with code 1. No relay address
+  is built in.
+- Each endpoint buffers at most 64 data chunks per circuit and runs at most 64 circuits and 16
+  inbound relayed handshakes at once. A full circuit buffer pushes back on the whole connection
+  to the relay (head-of-line blocking across circuits).
 
 ## Not built
 

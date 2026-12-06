@@ -103,7 +103,12 @@ impl PeerStore {
             return Inserted::Updated;
         }
         if self.entries.len() >= self.cap {
-            if let Some(old) = self.entries.iter().min_by_key(|(_, e)| e.stamp).map(|(k, _)| *k) {
+            if let Some(old) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, e)| e.stamp)
+                .map(|(k, _)| *k)
+            {
                 self.entries.remove(&old);
                 self.dials.remove(&old);
             }
@@ -130,7 +135,7 @@ impl PeerStore {
     /// Up to `n` records, most recently updated first.
     pub fn newest(&self, n: usize) -> Vec<PeerRecord> {
         let mut v: Vec<&Entry> = self.entries.values().collect();
-        v.sort_by(|a, b| b.stamp.cmp(&a.stamp));
+        v.sort_by_key(|e| std::cmp::Reverse(e.stamp));
         v.into_iter().take(n).map(|e| e.record.clone()).collect()
     }
 

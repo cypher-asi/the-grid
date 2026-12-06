@@ -51,13 +51,17 @@ async fn wait_for<T>(n: &Node, mut pick: impl FnMut(Event) -> Option<T>) -> T {
 }
 
 async fn connected(n: &Node, want: NodeId) {
-    wait_for(n, |e| matches!(e, Event::PeerConnected { peer, .. } if peer == want).then_some(()))
-        .await;
+    wait_for(n, |e| {
+        matches!(e, Event::PeerConnected { peer, .. } if peer == want).then_some(())
+    })
+    .await;
 }
 
 async fn disconnected(n: &Node, want: NodeId) {
-    wait_for(n, |e| matches!(e, Event::PeerDisconnected { peer } if peer == want).then_some(()))
-        .await;
+    wait_for(n, |e| {
+        matches!(e, Event::PeerDisconnected { peer } if peer == want).then_some(())
+    })
+    .await;
 }
 
 /// R relays; B reserves on R; A dials B through R.
@@ -217,4 +221,65 @@ async fn reservations_are_bounded() {
         }
     };
     tokio::time::timeout(GUARD, freed).await.unwrap();
+}
+
+#[test]
+fn relay_messages_roundtrip_and_parse_strictly() {
+    use super::{Msg, MAX_DATA};
+    let n = NodeId::from_bytes([9; 32]);
+    let data = [1u8; 10];
+    let msgs = [
+        Msg::Reserve,
+        Msg::ReserveOk { ttl_secs: 3600 },
+        Msg::ReserveErr { code: 2 },
+        Msg::Connect {
+            circuit: 1,
+            target: n,
+        },
+        Msg::Incoming {
+            circuit: 1 << 63,
+            source: n,
+        },
+        Msg::ConnectOk { circuit: 5 },
+        Msg::ConnectErr {
+            circuit: 5,
+            code: 3,
+        },
+        Msg::DataToRelay {
+            circuit: 5,
+            bytes: &data,
+        },
+        Msg::CloseToRelay { circuit: 5 },
+        Msg::DataFromRelay {
+            circuit: 5,
+            bytes: &data,
+        },
+        Msg::CloseFromRelay { circuit: 5 },
+    ];
+    for m in &msgs {
+        let enc = m.encode();
+        assert_eq!(&Msg::decode(&enc).unwrap(), m);
+        let mut long = enc.clone();
+        long.push(0);
+        // Data messages absorb trailing bytes as data; the rest reject them.
+        if !matches!(m, Msg::DataToRelay { .. } | Msg::DataFromRelay { .. }) {
+            assert!(Msg::decode(&long).is_err());
+            assert!(Msg::decode(&enc[..enc.len() - 1]).is_err());
+        }
+    }
+    assert!(Msg::decode(&[]).is_err());
+    assert!(Msg::decode(&[0x0c]).is_err());
+    let empty = Msg::DataToRelay {
+        circuit: 1,
+        bytes: &[],
+    }
+    .encode();
+    assert!(Msg::decode(&empty).is_err());
+    let big = vec![0u8; MAX_DATA + 1];
+    let too_big = Msg::DataToRelay {
+        circuit: 1,
+        bytes: &big,
+    }
+    .encode();
+    assert!(Msg::decode(&too_big).is_err());
 }

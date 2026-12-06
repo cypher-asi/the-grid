@@ -168,7 +168,11 @@ pub(crate) async fn serve(
 }
 
 /// The direct addresses this node advertises.
-pub(crate) fn advertised(shared_cfg: &crate::NodeConfig, local: NodeId, bound: &[Addr]) -> Vec<Addr> {
+pub(crate) fn advertised(
+    shared_cfg: &crate::NodeConfig,
+    local: NodeId,
+    bound: &[Addr],
+) -> Vec<Addr> {
     let from_cfg = shared_cfg.peers.advertise.iter().map(|s| Addr::Direct {
         node: local,
         host: Host::Ip(s.ip()),
