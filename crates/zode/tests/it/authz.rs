@@ -530,9 +530,6 @@ async fn sector_filter_applies_to_appends_reads_and_lengths() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "bug: SectorRequest::BatchLogLength checks only the program, not the sector filter \
-            (crates/zode/src/sector_handler/mod.rs handle_batch_log_length), so it answers \
-            lengths for sectors LogLength and ReadLog refuse"]
 async fn batch_log_length_honours_the_sector_filter() {
     let (a, b, allowed, filtered) = filtered_pair().await;
     let request = SectorRequest::BatchLogLength(SectorBatchLogLengthRequest {
