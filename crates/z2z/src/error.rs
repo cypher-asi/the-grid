@@ -107,6 +107,59 @@ pub enum Error {
     Banned(NodeId),
 }
 
+impl Clone for Error {
+    /// Clones every variant; an I/O source is rebuilt from its kind and
+    /// message (`std::io::Error` is not `Clone`).
+    fn clone(&self) -> Self {
+        match self {
+            Self::Io { context, source } => Self::Io {
+                context,
+                source: std::io::Error::new(source.kind(), source.to_string()),
+            },
+            Self::Timeout(s) => Self::Timeout(s),
+            Self::BadLength {
+                what,
+                expected,
+                got,
+            } => Self::BadLength {
+                what,
+                expected: *expected,
+                got: *got,
+            },
+            Self::TooLong { what, max, got } => Self::TooLong {
+                what,
+                max: *max,
+                got: *got,
+            },
+            Self::UnknownSuite(s) => Self::UnknownSuite(*s),
+            Self::Decrypt(s) => Self::Decrypt(s),
+            Self::Encrypt(s) => Self::Encrypt(s),
+            Self::WrongPeer { expected, got } => Self::WrongPeer {
+                expected: *expected,
+                got: *got,
+            },
+            Self::BadSignature(s) => Self::BadSignature(s),
+            Self::InvalidKey(s) => Self::InvalidKey(s),
+            Self::Signing(s) => Self::Signing(s.clone()),
+            Self::Randomness(s) => Self::Randomness(s.clone()),
+            Self::InvalidNodeId(s) => Self::InvalidNodeId(s),
+            Self::InvalidAddr { input, reason } => Self::InvalidAddr {
+                input: input.clone(),
+                reason,
+            },
+            Self::Protocol(s) => Self::Protocol(s),
+            Self::Closed => Self::Closed,
+            Self::Unsupported(s) => Self::Unsupported(s),
+            Self::Config(s) => Self::Config(s),
+            Self::Resolve(s) => Self::Resolve(s.clone()),
+            Self::NotConnected(n) => Self::NotConnected(*n),
+            Self::Refused(r) => Self::Refused(*r),
+            Self::Limit(s) => Self::Limit(s),
+            Self::Banned(n) => Self::Banned(*n),
+        }
+    }
+}
+
 impl Error {
     /// Wrap an I/O error with what was being done.
     pub(crate) fn io(context: &'static str) -> impl FnOnce(std::io::Error) -> Self {

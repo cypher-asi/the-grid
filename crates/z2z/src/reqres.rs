@@ -99,6 +99,8 @@ fn decode(msg: &mut Vec<u8>) -> Result<Header, Error> {
     })
 }
 
+type ResponseRx = oneshot::Receiver<Result<Vec<u8>, Error>>;
+
 struct Pending {
     protocol: u16,
     tx: oneshot::Sender<Result<Vec<u8>, Error>>,
@@ -122,7 +124,7 @@ impl ReqresState {
         }
     }
 
-    fn register(&self, protocol: u16) -> Result<(PendingGuard<'_>, oneshot::Receiver<Result<Vec<u8>, Error>>), Error> {
+    fn register(&self, protocol: u16) -> Result<(PendingGuard<'_>, ResponseRx), Error> {
         let mut pending = lock(&self.pending);
         if pending.len() >= self.max_pending {
             return Err(Error::Limit("requests in flight to this peer"));
@@ -139,7 +141,8 @@ impl ReqresState {
             return Ok(());
         };
         if p.protocol != h.protocol {
-            let _ = p.tx.send(Err(Error::Protocol("response protocol mismatch")));
+            let _ =
+                p.tx.send(Err(Error::Protocol("response protocol mismatch")));
             return Err(Error::Protocol("response protocol mismatch"));
         }
         let _ = p.tx.send(result);
@@ -279,7 +282,7 @@ async fn on_request(
         body,
         responder,
     };
-    if let Err(Event::InboundRequest { mut responder, .. }) = shared.emit_data(event) {
+    if let Some(Event::InboundRequest { mut responder, .. }) = shared.emit_data(event) {
         responder.refusal = Some(Refusal::Overloaded);
     }
     Ok(())
@@ -297,9 +300,15 @@ async fn refuse(conn: &ConnHandle, h: &Header, r: Refusal) -> Result<(), Error> 
 impl Node {
     /// Send a request to a connected peer and wait for the response, with
     /// the configured request timeout.
-    pub async fn request(&self, peer: NodeId, protocol: u16, body: Vec<u8>) -> Result<Vec<u8>, Error> {
+    pub async fn request(
+        &self,
+        peer: NodeId,
+        protocol: u16,
+        body: Vec<u8>,
+    ) -> Result<Vec<u8>, Error> {
         let timeout = self.shared.config.request_timeout;
-        self.request_with_timeout(peer, protocol, body, timeout).await
+        self.request_with_timeout(peer, protocol, body, timeout)
+            .await
     }
 
     /// [`Node::request`] with an explicit timeout.
@@ -347,7 +356,10 @@ mod tests {
         let mut msg = encode(KIND_ERROR, 0x0102_0304_0506_0708, 0xabcd, &[2]);
         assert_eq!(msg[..11], [2, 1, 2, 3, 4, 5, 6, 7, 8, 0xab, 0xcd]);
         let h = decode(&mut msg).unwrap();
-        assert_eq!((h.kind, h.id, h.protocol), (2, 0x0102_0304_0506_0708, 0xabcd));
+        assert_eq!(
+            (h.kind, h.id, h.protocol),
+            (2, 0x0102_0304_0506_0708, 0xabcd)
+        );
         assert_eq!(msg, [2]);
         assert!(decode(&mut vec![0; 10]).is_err());
         assert!(decode(&mut vec![3; 11]).is_err());

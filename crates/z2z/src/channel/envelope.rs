@@ -10,7 +10,7 @@
 
 use sha3::{Digest, Sha3_256};
 
-use super::{Channel, ChannelId};
+use super::ChannelId;
 use crate::error::Error;
 use crate::identity::{verify, NodeId, Signer, SIGNATURE_LEN};
 use crate::SUITE_V1;
@@ -100,7 +100,8 @@ pub(crate) fn verify_envelope(key: &[u8], env: &Envelope<'_>) -> bool {
 
 /// Fields of a new envelope.
 pub(crate) struct Draft<'a> {
-    pub(crate) channel: &'a Channel,
+    pub(crate) channel: ChannelId,
+    pub(crate) mode: u8,
     pub(crate) sender: NodeId,
     pub(crate) timestamp_ms: u64,
     pub(crate) body: &'a [u8],
@@ -117,8 +118,8 @@ pub(crate) fn seal(signer: &dyn Signer, d: &Draft<'_>) -> Result<(Vec<u8>, [u8; 
     let mut msg = Vec::with_capacity(1 + OVERHEAD + d.body.len());
     msg.push(KIND_ENVELOPE);
     msg.push(SUITE_V1);
-    msg.extend_from_slice(d.channel.id().as_bytes());
-    msg.push(d.channel.mode() as u8);
+    msg.extend_from_slice(d.channel.as_bytes());
+    msg.push(d.mode);
     msg.extend_from_slice(d.sender.as_bytes());
     msg.extend_from_slice(&d.timestamp_ms.to_be_bytes());
     msg.extend_from_slice(&body_len.to_be_bytes());
@@ -126,7 +127,9 @@ pub(crate) fn seal(signer: &dyn Signer, d: &Draft<'_>) -> Result<(Vec<u8>, [u8; 
     let id = message_id(&msg[1..]);
     let sig = signer.sign(&signing_input(&msg[1..]))?;
     if sig.len() != SIGNATURE_LEN {
-        return Err(Error::BadSignature("signer returned a wrong-length signature"));
+        return Err(Error::BadSignature(
+            "signer returned a wrong-length signature",
+        ));
     }
     msg.extend_from_slice(&sig);
     Ok((msg, id))
@@ -160,6 +163,7 @@ pub(crate) fn subscription_message<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::channel::Channel;
     use crate::identity::LocalSigner;
 
     #[test]
@@ -167,7 +171,8 @@ mod tests {
         let s = LocalSigner::from_seed(&[9; 32]);
         let ch = Channel::public("news");
         let draft = Draft {
-            channel: &ch,
+            channel: ch.id(),
+            mode: ch.mode() as u8,
             sender: s.node_id(),
             timestamp_ms: 1_700_000_000_000,
             body: b"hello",
@@ -191,7 +196,8 @@ mod tests {
         let s = LocalSigner::from_seed(&[9; 32]);
         let ch = Channel::encrypted("x");
         let d = Draft {
-            channel: &ch,
+            channel: ch.id(),
+            mode: ch.mode() as u8,
             sender: s.node_id(),
             timestamp_ms: 1,
             body: b"abc",

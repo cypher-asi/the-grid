@@ -3,29 +3,40 @@
 //! Implements `docs/spec/v0.3.0/z2z.md`: node identities (ML-DSA-87
 //! fingerprints), `z2z://` addresses, the four-message ML-KEM-1024 +
 //! ML-DSA-87 handshake, ChaCha20-Poly1305 records with counter nonces and
-//! rekeying, and one TCP transport. Every buffer, queue and length is
-//! hard-bounded.
+//! rekeying, and one TCP transport; on top of those, [`Node`] runs one task
+//! group per connection with keepalives, request/response with timeouts and
+//! per-peer limits, and signed channel messages with bounded forwarding,
+//! strikes and bans. Every buffer, queue, cache and length is hard-bounded.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 pub mod addr;
+pub mod channel;
 pub mod clock;
+mod conn;
 mod crypto;
 pub mod error;
 pub mod handshake;
 pub mod identity;
 mod limits;
+pub mod node;
 pub mod record;
+mod reqres;
 pub mod tcp;
 
 use std::time::Duration;
 
 pub use addr::{Addr, Host};
+pub use channel::{Channel, ChannelId, ChannelMessageMeta, ChannelPolicy, Mode};
+pub use clock::{Clock, SystemClock};
 pub use error::Error;
 pub use handshake::{initiate, respond, Session};
 pub use identity::{verify, LocalSigner, NodeId, Signer};
+pub use limits::RateLimit;
+pub use node::{ChannelConfig, Event, Node, NodeConfig};
 pub use record::{RecordReader, RecordWriter, RekeyLimits};
+pub use reqres::{Refusal, Responder, MAX_REQRES_BODY};
 pub use tcp::{dial, dial_with, Connection, Listener, TcpConfig};
 
 /// Suite 1: ML-KEM-1024 + ML-DSA-87 + HKDF-SHA-512 + ChaCha20-Poly1305.

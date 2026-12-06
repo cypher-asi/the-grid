@@ -135,7 +135,12 @@ pub(crate) struct Inbound {
 }
 
 /// Wrap an authenticated connection.
-pub(crate) fn new(conn: Connection, id: u64, outbound: bool, limits: ConnLimits) -> (ConnHandle, ConnIo) {
+pub(crate) fn new(
+    conn: Connection,
+    id: u64,
+    outbound: bool,
+    limits: ConnLimits,
+) -> (ConnHandle, ConnIo) {
     let peer = conn.peer();
     let peer_key: Arc<[u8]> = conn.peer_key().into();
     let remote = conn.remote_addr();
@@ -163,11 +168,7 @@ pub(crate) fn new(conn: Connection, id: u64, outbound: bool, limits: ConnLimits)
 }
 
 /// Spawn the reader and writer into `set` and return the inbound queues.
-pub(crate) fn spawn_io(
-    set: &mut JoinSet<Result<(), Error>>,
-    io: ConnIo,
-    local: NodeId,
-) -> Inbound {
+pub(crate) fn spawn_io(set: &mut JoinSet<Result<(), Error>>, io: ConnIo, local: NodeId) -> Inbound {
     let (reqres_tx, reqres) = mpsc::channel(io.limits.inbound_queue);
     let (channel_tx, channel) = mpsc::channel(io.limits.inbound_queue);
     let routes = Routes {
@@ -245,7 +246,9 @@ async fn write_loop(
             Some(Outbound::Envelope { msg, sender, key }) => {
                 // The peer knows our key from the handshake.
                 if sender != local && sent_keys.insert_new(sender, ()) {
-                    writer.send(PROTO_CHANNEL, &sender_key_message(&key)).await?;
+                    writer
+                        .send(PROTO_CHANNEL, &sender_key_message(&key))
+                        .await?;
                 }
                 writer.send(PROTO_CHANNEL, &msg).await?;
             }

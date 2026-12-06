@@ -112,36 +112,81 @@ of tracked IPs is bounded and refuses new IPs while full of live windows) and th
 `MAX_PENDING_HANDSHAKES` (handshakes in progress plus finished connections not yet taken by the
 application). A socket over either limit is closed at once without a reply.
 
+## Connections
+
+- A node keeps at most one connection per peer. When a second connection to the same peer is
+  established (simultaneous dials), both sides keep the one initiated by the lower node id and
+  close the other; otherwise the existing connection is kept and the new one closed.
+- Inbound and outbound connections are capped separately (defaults 64 each); a connection over
+  the cap is closed right after the handshake. Connections from a banned node id or IP are closed
+  the same way.
+- Control messages (protocol `0x0000`, besides rekey records) are one byte: `0x01` keepalive,
+  `0x02` close. Anything else closes the connection. A side sends a keepalive after
+  `KEEPALIVE` (20 s) without sending and closes the connection after 60 s without receiving a
+  message. Protocols `0x0003` and `0x0004` are ignored until those steps land; an unknown protocol
+  number closes the connection.
+- Each protocol has its own bounded receive queue per connection; a full queue stops reading,
+  which pushes back on the peer through TCP.
+
 ## Request/response
 
 `kind (1: 0 = request, 1 = response, 2 = error) || id (u64 BE) || app protocol (u16 BE) || body`.
 
 - The sender of a request is always the handshake-authenticated peer; requests carry no sender
   field.
+- A response or error carries the id and app protocol of its request; a known id with another
+  protocol closes the connection, an unknown id (a late answer) is ignored.
+- An error body is one byte: `0` declined (the application dropped the request), `1` busy (too
+  many requests from this peer in flight), `2` rate limited, `3` overloaded (the node could not
+  queue the request); receivers accept other codes as opaque.
 - Each request has a timeout (default 30 s). Inbound requests in flight are capped per peer
-  (default 32) and rate-limited per peer; excess requests get an error response.
+  (default 32) and rate-limited per peer with a token bucket (default burst 64, 32 per second);
+  excess requests get an error response. Outbound requests in flight are capped per peer.
 
 ## Channels
 
 - A channel has a name and a mode (`1` = encrypted, `2` = public). Its id is
   `SHA3-256("z2z:v1:channel" || mode || name)`. z2z never encrypts channel content; in an
   encrypted channel the body is already ciphertext.
-- Every message is a signed envelope, canonical CBOR of:
-  `{ suite, channel_id, mode, sender (32-byte node id), timestamp_ms, body, signature }`, where
-  `signature = ML-DSA-87(sender key, "z2z:v1:channel-msg" || every other field)`.
-- The delivering peer sends the full verifying key of each new sender once per connection
-  (`sender_key` message); receivers keep it in a bounded cache keyed by node id.
-- Checks on receive, in order; any failure drops the message and adds a strike to the delivering
-  peer:
-  1. Size, known channel, mode match, duplicate (by message hash) and freshness
+- Channel protocol (`0x0002`) messages are `kind (u8) || payload`:
+  - `0` envelope (below);
+  - `1` sender_key: one 2592-byte ML-DSA-87 verifying key;
+  - `2` subscribe / `3` unsubscribe: one or more 32-byte channel ids (a malformed list, or a peer
+    past the per-peer subscription cap, closes the connection).
+  Each side announces all its subscriptions as the first channel message on a new connection and
+  every change afterwards.
+- Every message is a signed envelope with a fixed binary encoding (no CBOR):
+
+  `suite (u8) || channel_id (32) || mode (u8) || sender (32-byte node id) || timestamp_ms (u64 BE)
+  || body_len (u32 BE) || body || signature (4627)`
+
+  where `signature = ML-DSA-87(sender key, "z2z:v1:channel-msg" || every byte before the
+  signature)` (empty context). The suite must be `SUITE_V1` and the total length must be exactly
+  `78 + body_len + 4627`. The message id is `SHA3-256("z2z:v1:msg-id" || every byte before the
+  signature)`, so a re-signed copy is still a duplicate.
+- Relays forward the original envelope bytes unchanged.
+- The delivering peer sends the full verifying key of each sender other than itself once per
+  connection (`sender_key`, just before the first envelope from that sender); the peer's own key is
+  known from the handshake. Both sides keep the last 128 keys per connection in first-in,
+  first-out order (a key already present keeps its slot), so the sender knows exactly which keys
+  the receiver still has and resends evicted ones. A malformed key is a strike.
+- Checks on receive, in order; any failure drops the message and, except for duplicates, adds a
+  strike to the delivering peer (honest forwarding produces duplicates, so they carry no blame):
+  1. Size, known (subscribed) channel, mode match, duplicate (by message id) and freshness
      (`|now - timestamp| <= 5 min`).
   2. Per-connection budget.
-  3. Sender signature (with the cached key; an unknown sender is dropped).
+  3. Sender signature (with the handshake key or the per-connection key cache; an unknown sender
+     fails). Only a verified message enters the duplicate cache.
   4. Per-sender budget.
   5. The caller's policy hook (`grid-net` runs the sector write policy here).
-  6. Deliver, and forward to at most 6 subscribed peers other than the source.
+  6. Deliver, and forward to at most 6 subscribed peers other than the source and the sender.
+- A node publishing its own message sends it to every connected subscribed peer and records it
+  in its duplicate cache.
 - Replay protection: the freshness window plus a duplicate cache that keeps entries for 10 min.
-- Strikes: 20 within 60 s disconnect the peer and ban its node id and IP for 10 min.
+  The cache is bounded; when it is full of live entries new messages are dropped (failing
+  closed).
+- Strikes: 20 within 60 s disconnect the peer and ban its node id and IP for 10 min. The ban
+  table is bounded; when full, expired bans go first, then the ban closest to expiry.
 
 ## Peers and relay
 
