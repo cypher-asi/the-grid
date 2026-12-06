@@ -4,6 +4,8 @@
 .zode-*/
 zode-data*/
 zfs-zode-*/
+# Aura harness per-task state; plans and merge-queue.toml are committed.
+.aura/tasks/*.json
 
 # Secrets, deploy state and build output must never be tracked.
 *.pem
@@ -13,6 +15,3 @@ zfs-zode-*/
 .keys/
 .state
 deploy/**/artifacts/
-
-# Aura harness per-task state; plans and merge-queue.toml are committed.
-.aura/tasks/*.json
