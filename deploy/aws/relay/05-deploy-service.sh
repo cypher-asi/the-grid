@@ -28,8 +28,7 @@ set -euo pipefail
 test -f "${RELAY_BUILD_DIR}/target/release/grid-relayd"
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin grid 2>/dev/null || true
 sudo install -m 0755 "${RELAY_BUILD_DIR}/target/release/grid-relayd" /usr/local/bin/grid-relayd
-sudo mkdir -p /var/lib/grid-relayd
-sudo chown grid:grid /var/lib/grid-relayd
+sudo install -d -m 0700 -o grid -g grid /var/lib/grid-relayd
 sudo tee /etc/systemd/system/grid-relayd.service >/dev/null <<UNIT
 [Unit]
 Description=GRID relay service
@@ -43,6 +42,8 @@ Environment=GRID_RELAY_LISTEN=/ip4/0.0.0.0/tcp/${RELAY_PORT}
 Environment=GRID_RELAY_LOG=${RELAY_LOG}
 Environment=GRID_RELAY_MAX_RESERVATIONS=${RELAY_MAX_RESERVATIONS}
 Environment=GRID_RELAY_MAX_CIRCUITS=${RELAY_MAX_CIRCUITS}
+Environment=GRID_RELAY_MAX_CIRCUIT_SECS=${RELAY_MAX_CIRCUIT_SECS}
+Environment=GRID_RELAY_MAX_CIRCUIT_BYTES=${RELAY_MAX_CIRCUIT_BYTES}
 ExecStart=/usr/local/bin/grid-relayd
 Restart=always
 RestartSec=3

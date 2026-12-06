@@ -34,10 +34,7 @@ impl PendingCertBuffer {
     /// Sort by height and repeatedly apply any certificate whose parent matches
     /// the engine's current head. Returns the applied certs so callers can run
     /// side-effects (zone-head store, mempool cleanup).
-    pub fn drain_applicable(
-        &mut self,
-        eng: &mut ZoneConsensus,
-    ) -> Vec<FinalityCertificate> {
+    pub fn drain_applicable(&mut self, eng: &mut ZoneConsensus) -> Vec<FinalityCertificate> {
         self.certs.sort_by_key(|c| c.height);
         let mut applied = Vec::new();
         let mut progress = true;
@@ -203,8 +200,7 @@ mod tests {
         let keys = make_keys(3);
         let committee = make_committee_from_keys(&keys);
         let leader_id = leader_for_round(&committee, 0, 0).validator_id;
-        let mut eng =
-            ZoneConsensus::new(0, 0, committee, leader_id, [0xAA; 32], test_config(), 0);
+        let mut eng = ZoneConsensus::new(0, 0, committee, leader_id, [0xAA; 32], test_config(), 0);
 
         let mut buf = PendingCertBuffer::new(10);
         buf.push(make_signed_cert(

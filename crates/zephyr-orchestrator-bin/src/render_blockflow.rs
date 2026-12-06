@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::components::tokens::{colors, font_size};
 use crate::components::overlay_frame;
+use crate::components::tokens::{colors, font_size};
 use crate::helpers::{fmt_float_comma, fmt_int_comma};
 use crate::state::AppState;
 
@@ -117,8 +117,7 @@ impl BlockflowVisualization {
             }
             for (&zone_id, zone_blocks) in &mut by_zone {
                 zone_blocks.sort_by(|a, b| b.height.cmp(&a.height));
-                let phase_offset =
-                    pseudo_rand(zone_id as u64, 0) * ZONE_PHASE_MAX_SECS * speed;
+                let phase_offset = pseudo_rand(zone_id as u64, 0) * ZONE_PHASE_MAX_SECS * speed;
                 let mut prev_bsp: Option<f32> = None;
                 let mut prev_width: f32 = 0.0;
                 for block in zone_blocks.iter() {
@@ -153,18 +152,14 @@ impl BlockflowVisualization {
                 let within_zone_stagger = *idx as f32 * BATCH_STAGGER_SECS;
                 *idx += 1;
 
-                let zone_phase =
-                    pseudo_rand(block.zone_id as u64, 0) * ZONE_PHASE_MAX_SECS;
-                let jitter =
-                    pseudo_rand(block.zone_id as u64, block.height) * MICRO_JITTER_SECS;
+                let zone_phase = pseudo_rand(block.zone_id as u64, 0) * ZONE_PHASE_MAX_SECS;
+                let jitter = pseudo_rand(block.zone_id as u64, block.height) * MICRO_JITTER_SECS;
 
                 let bar_w = block_width(block.tx_count);
                 let desired_bsp = self.scroll_pos
-                    + self.smoothed_speed
-                        * (within_zone_stagger + zone_phase + jitter);
-                let gap_jitter = pseudo_rand(block.zone_id as u64, block.height)
-                    * GAP_JITTER_FRAC
-                    * BLOCK_GAP;
+                    + self.smoothed_speed * (within_zone_stagger + zone_phase + jitter);
+                let gap_jitter =
+                    pseudo_rand(block.zone_id as u64, block.height) * GAP_JITTER_FRAC * BLOCK_GAP;
                 let min_bsp = zone_head
                     .get(&block.zone_id)
                     .map(|&prev| prev + bar_w + BLOCK_GAP + gap_jitter)
@@ -237,7 +232,9 @@ impl BlockflowVisualization {
 
         let has_new_blocks = self.ingest(state);
 
-        let max_lead = self.blocks.iter()
+        let max_lead = self
+            .blocks
+            .iter()
             .map(|b| (b.birth_scroll_pos - self.scroll_pos).max(0.0))
             .fold(0.0f32, f32::max);
         let tps_frac = (state.network.actual_tps as f32 / TPS_SPEED_CAP).clamp(0.0, 1.0);
@@ -252,7 +249,9 @@ impl BlockflowVisualization {
         };
         let alpha = (1.0 - (-rate * dt).exp()).clamp(0.0, 1.0);
         self.smoothed_speed += (target_speed - self.smoothed_speed) * alpha;
-        self.smoothed_speed = self.smoothed_speed.clamp(MIN_SCROLL_SPEED, MAX_SCROLL_SPEED);
+        self.smoothed_speed = self
+            .smoothed_speed
+            .clamp(MIN_SCROLL_SPEED, MAX_SCROLL_SPEED);
         self.scroll_pos += self.smoothed_speed * dt;
 
         let avail = ui.available_size();
@@ -282,8 +281,7 @@ impl BlockflowVisualization {
         let total_tps = state.network.actual_tps;
         let tps_boost = ((total_tps as f32 / 1000.0).clamp(1.0, 2.0) - 1.0) * 0.5 + 1.0;
 
-        let usable_scroll_width =
-            (rect.width() - LABEL_WIDTH - LABEL_FADE_WIDTH).max(1.0);
+        let usable_scroll_width = (rect.width() - LABEL_WIDTH - LABEL_FADE_WIDTH).max(1.0);
         let visible_secs = usable_scroll_width / self.smoothed_speed.max(1.0);
         let lifecycle_secs =
             VOTING_THRESHOLD_MS as f32 / 1000.0 + PULSE_FILL_SECS + PULSE_DRAIN_SECS;
@@ -293,9 +291,7 @@ impl BlockflowVisualization {
 
         for row_idx in 0..self.zone_buf.len() {
             let zone_id = self.zone_buf[row_idx];
-            let row_y = rect.top()
-                + ROW_TOP_MARGIN
-                + row_idx as f32 * ROW_HEIGHT;
+            let row_y = rect.top() + ROW_TOP_MARGIN + row_idx as f32 * ROW_HEIGHT;
 
             if row_y + BAR_HEIGHT < rect.top() || row_y > rect.bottom() {
                 continue;
@@ -324,9 +320,7 @@ impl BlockflowVisualization {
                 let x_offset = self.scroll_pos - block.birth_scroll_pos;
                 let bar_w = block_width(block.tx_count);
 
-                let screen_x = rect.left()
-                    + LABEL_WIDTH
-                    + x_offset;
+                let screen_x = rect.left() + LABEL_WIDTH + x_offset;
 
                 if screen_x > rect.right() {
                     break;
@@ -336,15 +330,15 @@ impl BlockflowVisualization {
                     continue;
                 }
 
-                let scroll_frac =
-                    ((x_offset + entry_lead) / entry_lead.max(1.0)).clamp(0.0, 1.0);
+                let scroll_frac = ((x_offset + entry_lead) / entry_lead.max(1.0)).clamp(0.0, 1.0);
                 let alpha_mul = 1.0 - (1.0 - scroll_frac).powi(2);
 
                 if alpha_mul > 0.0 && block.first_visible_time.is_none() {
                     block.first_visible_time = Some(now);
                 }
 
-                let effect_age_ms = block.first_visible_time
+                let effect_age_ms = block
+                    .first_visible_time
                     .map(|t| (now.duration_since(t).as_millis() as f32 * speed_scale) as u128)
                     .unwrap_or(0);
 
@@ -357,10 +351,7 @@ impl BlockflowVisualization {
                     let conn_y = row_y + BAR_HEIGHT * 0.5;
                     let connector_alpha = (25.0 * alpha_mul) as u8;
                     painter.line_segment(
-                        [
-                            egui::pos2(prev_right, conn_y),
-                            egui::pos2(screen_x, conn_y),
-                        ],
+                        [egui::pos2(prev_right, conn_y), egui::pos2(screen_x, conn_y)],
                         egui::Stroke::new(
                             0.75,
                             with_alpha(colors::NEON_CONNECTOR, connector_alpha),
@@ -368,8 +359,7 @@ impl BlockflowVisualization {
                     );
                 }
 
-                let age_ms =
-                    (block.birth_time.elapsed().as_millis() as f32 * speed_scale) as u128;
+                let age_ms = (block.birth_time.elapsed().as_millis() as f32 * speed_scale) as u128;
                 let fill_color = interior_color(block.color_idx);
                 let border_col = border_color_blended(age_ms);
 
@@ -377,15 +367,9 @@ impl BlockflowVisualization {
                 let solid_w = bar_w * (1.0 - FADE_ZONE_FRAC);
                 let fade_w = bar_w * FADE_ZONE_FRAC;
 
-                let solid_rect = egui::Rect::from_min_size(
-                    bar_rect.left_top(),
-                    egui::vec2(solid_w, BAR_HEIGHT),
-                );
-                painter.rect_filled(
-                    solid_rect,
-                    0.0,
-                    with_alpha(fill_color, bg_alpha),
-                );
+                let solid_rect =
+                    egui::Rect::from_min_size(bar_rect.left_top(), egui::vec2(solid_w, BAR_HEIGHT));
+                painter.rect_filled(solid_rect, 0.0, with_alpha(fill_color, bg_alpha));
 
                 let fade_rect = egui::Rect::from_min_size(
                     egui::pos2(bar_rect.left() + solid_w, bar_rect.top()),
@@ -401,14 +385,11 @@ impl BlockflowVisualization {
                 if effect_age_ms >= VOTING_THRESHOLD_MS {
                     let glow_color = fill_color;
                     let certified_age = effect_age_ms.saturating_sub(VOTING_THRESHOLD_MS);
-                    let glow_t =
-                        (certified_age as f32 / 1000.0 / GLOW_FADE_IN_SECS).min(1.0);
+                    let glow_t = (certified_age as f32 / 1000.0 / GLOW_FADE_IN_SECS).min(1.0);
 
                     let boosted_glow = (GLOW_FILL_ALPHA * tps_boost).min(0.65);
-                    let left_alpha =
-                        (boosted_glow * glow_t * 255.0 * alpha_mul) as u8;
-                    let right_alpha =
-                        (GLOW_TAIL_MIN_ALPHA * glow_t * 255.0 * alpha_mul) as u8;
+                    let left_alpha = (boosted_glow * glow_t * 255.0 * alpha_mul) as u8;
+                    let right_alpha = (GLOW_TAIL_MIN_ALPHA * glow_t * 255.0 * alpha_mul) as u8;
 
                     draw_gradient_rect(
                         &painter,
@@ -459,11 +440,14 @@ impl BlockflowVisualization {
                                 egui::pos2(lead_x, bar_rect.bottom()),
                             );
                             draw_gradient_rect_clipped(
-                                &painter, fringe, bar_rect, bright, transparent,
+                                &painter,
+                                fringe,
+                                bar_rect,
+                                bright,
+                                transparent,
                             );
                         } else {
-                            let drain_t = ((certified_secs - PULSE_FILL_SECS)
-                                / PULSE_DRAIN_SECS)
+                            let drain_t = ((certified_secs - PULSE_FILL_SECS) / PULSE_DRAIN_SECS)
                                 .clamp(0.0, 1.0);
                             let trail_x = bar_rect.left() + drain_t * bar_w;
 
@@ -481,7 +465,11 @@ impl BlockflowVisualization {
                                 egui::pos2(solid_left, bar_rect.bottom()),
                             );
                             draw_gradient_rect_clipped(
-                                &painter, fringe, bar_rect, transparent, bright,
+                                &painter,
+                                fringe,
+                                bar_rect,
+                                transparent,
+                                bright,
                             );
                         }
                     }
@@ -502,7 +490,10 @@ impl BlockflowVisualization {
 
             let label_bg = egui::Rect::from_min_max(
                 egui::pos2(rect.left(), row_y - ROW_HEIGHT * 0.3),
-                egui::pos2(rect.left() + LABEL_WIDTH, row_y + BAR_HEIGHT + ROW_HEIGHT * 0.3),
+                egui::pos2(
+                    rect.left() + LABEL_WIDTH,
+                    row_y + BAR_HEIGHT + ROW_HEIGHT * 0.3,
+                ),
             );
             painter.rect_filled(label_bg, 0.0, colors::PANEL_BG);
             painter.text(
@@ -516,10 +507,7 @@ impl BlockflowVisualization {
 
         let fade_strip = egui::Rect::from_min_max(
             egui::pos2(rect.left() + LABEL_WIDTH, rect.top() + ROW_TOP_MARGIN),
-            egui::pos2(
-                rect.left() + LABEL_WIDTH + LABEL_FADE_WIDTH,
-                rect.bottom(),
-            ),
+            egui::pos2(rect.left() + LABEL_WIDTH + LABEL_FADE_WIDTH, rect.bottom()),
         );
         draw_gradient_rect(
             &painter,
@@ -554,11 +542,9 @@ impl BlockflowVisualization {
 
         let is_animating = self.smoothed_speed > 0.5 || has_new_blocks;
         if is_animating {
-            ui.ctx()
-                .request_repaint_after(Duration::from_millis(32));
+            ui.ctx().request_repaint_after(Duration::from_millis(32));
         }
     }
-
 }
 
 fn border_color_blended(age_ms: u128) -> egui::Color32 {
@@ -644,7 +630,10 @@ fn draw_gradient_rect_clipped(
 ) {
     let clamped = egui::Rect::from_min_max(
         egui::pos2(rect.left().max(clip.left()), rect.top().max(clip.top())),
-        egui::pos2(rect.right().min(clip.right()), rect.bottom().min(clip.bottom())),
+        egui::pos2(
+            rect.right().min(clip.right()),
+            rect.bottom().min(clip.bottom()),
+        ),
     );
     if clamped.width() <= 0.0 || clamped.height() <= 0.0 {
         return;
@@ -656,4 +645,3 @@ fn draw_gradient_rect_clipped(
     let cr = lerp_color(color_left, color_right, t_right);
     draw_gradient_rect(painter, clamped, cl, cr);
 }
-

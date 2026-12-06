@@ -120,10 +120,23 @@ pub(crate) fn publish_action(
             {
                 let encode_us = encode_start.elapsed().as_micros();
                 use std::io::Write;
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("debug-6fcc0e.log") {
-                    let _ = writeln!(f, r#"{{"sessionId":"6fcc0e","hypothesisId":"L","location":"publishing.rs:proposal_size","message":"proposal encoded","data":{{"zone_id":{},"tx_count":{},"encoded_bytes":{},"encode_us":{}}},"timestamp":{}}}"#,
-                        p.header.zone_id, p.transactions.len(), data.len(), encode_us,
-                        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open("debug-6fcc0e.log")
+                {
+                    let _ = writeln!(
+                        f,
+                        r#"{{"sessionId":"6fcc0e","hypothesisId":"L","location":"publishing.rs:proposal_size","message":"proposal encoded","data":{{"zone_id":{},"tx_count":{},"encoded_bytes":{},"encode_us":{}}},"timestamp":{}}}"#,
+                        p.header.zone_id,
+                        p.transactions.len(),
+                        data.len(),
+                        encode_us,
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis()
+                    );
                 }
             }
             // #endregion
@@ -175,10 +188,22 @@ pub(crate) fn publish_action(
         // #region agent log
         {
             use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("debug-6fcc0e.log") {
-                let _ = writeln!(f, r#"{{"sessionId":"6fcc0e","hypothesisId":"E","location":"publishing.rs:publish_fail","message":"publish failed","data":{{"msg_type":"{}","is_closed":{},"capacity":{}}},"timestamp":{}}}"#,
-                    msg_type, is_closed, publish_tx.capacity(),
-                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open("debug-6fcc0e.log")
+            {
+                let _ = writeln!(
+                    f,
+                    r#"{{"sessionId":"6fcc0e","hypothesisId":"E","location":"publishing.rs:publish_fail","message":"publish failed","data":{{"msg_type":"{}","is_closed":{},"capacity":{}}},"timestamp":{}}}"#,
+                    msg_type,
+                    is_closed,
+                    publish_tx.capacity(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis()
+                );
             }
         }
         // #endregion

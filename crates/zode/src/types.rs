@@ -50,7 +50,11 @@ pub enum LogEvent {
         result: GossipAppendResult,
     },
     /// The RPC server has started listening.
-    RpcStarted { bind_addr: String },
+    RpcStarted {
+        bind_addr: String,
+        /// File holding the RPC bearer token (owner-only permissions).
+        token_path: String,
+    },
     /// An RPC request was processed.
     RpcRequest { method: String, success: bool },
     /// Relay circuit listener started.
@@ -127,8 +131,14 @@ impl fmt::Display for LogEvent {
                     }
                 }
             }
-            Self::RpcStarted { bind_addr } => {
-                write!(f, "[RPC STARTED] listening on {bind_addr}")
+            Self::RpcStarted {
+                bind_addr,
+                token_path,
+            } => {
+                write!(
+                    f,
+                    "[RPC STARTED] listening on {bind_addr}, token in {token_path}"
+                )
             }
             Self::RpcRequest { method, success } => {
                 let status = if *success { "OK" } else { "ERR" };
@@ -192,6 +202,8 @@ pub enum GossipRejectReason {
     CiphertextHashMismatch,
     /// The Groth16/ZK proof did not verify.
     ProofVerificationFailed { detail: String },
+    /// The program is at its per-program storage quota.
+    QuotaExceeded { used: u64, max: u64 },
     /// Writing to storage failed.
     StorageError { detail: String },
 }
@@ -209,6 +221,12 @@ impl fmt::Display for GossipRejectReason {
             Self::CiphertextHashMismatch => write!(f, "ciphertext hash mismatch"),
             Self::ProofVerificationFailed { detail } => {
                 write!(f, "proof verification failed: {detail}")
+            }
+            Self::QuotaExceeded { used, max } => {
+                write!(
+                    f,
+                    "program storage quota exceeded ({used} of {max} bytes used)"
+                )
             }
             Self::StorageError { detail } => write!(f, "storage error: {detail}"),
         }

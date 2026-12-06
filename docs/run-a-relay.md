@@ -45,14 +45,48 @@ GRID_RELAY_LISTEN=/ip4/0.0.0.0/tcp/3691 \
 GRID_RELAY_LOG=info \
 GRID_RELAY_MAX_RESERVATIONS=256 \
 GRID_RELAY_MAX_CIRCUITS=512 \
+GRID_RELAY_MAX_CIRCUIT_SECS=3600 \
+GRID_RELAY_MAX_CIRCUIT_BYTES=1073741824 \
 cargo run -p grid-relayd
 ```
+
+Options:
+
+| CLI flag | Environment variable | Default | Meaning |
+| --- | --- | --- | --- |
+| `--listen` | `GRID_RELAY_LISTEN` | `/ip4/0.0.0.0/tcp/3690` | Multiaddr to listen on. |
+| `--log` | `GRID_RELAY_LOG` | `RUST_LOG`, then `info` | Log filter. |
+| `--key-file` | `GRID_RELAY_KEY_FILE` | `/var/lib/grid-relayd/keypair` | Relay identity key file. |
+| `--max-reservations` | `GRID_RELAY_MAX_RESERVATIONS` | libp2p default | Max relay reservations, up to 100000. |
+| `--max-circuits` | `GRID_RELAY_MAX_CIRCUITS` | `512` | Max open relay circuits, up to 100000. |
+| `--max-circuit-secs` | `GRID_RELAY_MAX_CIRCUIT_SECS` | `3600` (1 hour) | Max lifetime of one circuit, 1 to 86400 seconds. |
+| `--max-circuit-bytes` | `GRID_RELAY_MAX_CIRCUIT_BYTES` | `1073741824` (1 GiB) | Max bytes relayed over one circuit, 1 to 17179869184 (16 GiB). |
 
 Notes:
 
 - CLI values override `GRID_RELAY_*` environment variables.
 - `GRID_RELAY_LOG` falls back to `RUST_LOG` when unset.
-- Relay limits are currently parsed and validated for ops safety checks.
+- The relay closes a circuit when it reaches either circuit cap. Peers then
+  open a new circuit or connect directly. Zero is not allowed for either cap,
+  so a circuit can never be unlimited.
+- The relay stops at startup with an error naming the variable when a value
+  is invalid or out of range.
+
+### Identity key file
+
+The key file holds the relay's private key, which fixes its peer ID. On
+Linux and macOS:
+
+- A new key file is created with mode `0600` (owner read and write only).
+- A directory the relay creates for the key file gets mode `0700`. An
+  existing directory keeps its mode.
+- If an existing key file can be read by group or others, the relay
+  changes it to `0600` at startup and logs a warning. If it cannot change
+  the mode (for example the file belongs to another user), it refuses to
+  start.
+
+Run the relay as the user that owns the key file, and back the file up
+privately. Anyone with a copy can impersonate the relay.
 
 ## Host Locally
 
@@ -96,6 +130,8 @@ Environment=GRID_RELAY_LISTEN=/ip4/0.0.0.0/tcp/3691
 Environment=GRID_RELAY_LOG=info
 Environment=GRID_RELAY_MAX_RESERVATIONS=256
 Environment=GRID_RELAY_MAX_CIRCUITS=512
+Environment=GRID_RELAY_MAX_CIRCUIT_SECS=3600
+Environment=GRID_RELAY_MAX_CIRCUIT_BYTES=1073741824
 ExecStart=/opt/the-grid/target/release/grid-relayd
 Restart=always
 RestartSec=3
@@ -104,9 +140,11 @@ RestartSec=3
 WantedBy=multi-user.target
 ```
 
-Then:
+Then create the key directory, owned by the service user and closed to
+everyone else, and start the service:
 
 ```sh
+sudo install -d -m 0700 -o grid -g grid /var/lib/grid-relayd
 sudo systemctl daemon-reload
 sudo systemctl enable --now grid-relayd
 sudo systemctl status grid-relayd

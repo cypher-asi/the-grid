@@ -8,10 +8,10 @@ refer back to them.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Containment and guard rails | Done (see [Phase 1 record](#phase-1-record)) |
-| 2 | Close exploitable bugs | Not started |
+| 2 | Close exploitable bugs | Done (see [Phase 2 record](#phase-2-record)) |
 | 3 | PQ identity and data crypto | Not started |
 | 4 | libz2z replaces libp2p | Not started |
-| 5 | Hash-based proofs replace Groth16 | Not started (the p5-stark-spike may start now that Phase 1 has landed) |
+| 5 | Hash-based proofs replace Groth16 | Not started. The p5-stark-spike is done and landed (q4): see `docs/security/p5-stark-spike.md` and [Phase 5 decisions](#phase-5-decisions-settled-before-the-phase) |
 | 6 | Simplify, document, verify | Not started |
 
 ## Review findings
@@ -432,3 +432,109 @@ time. The fix replaces it with a constant-time Barrett reduction and ships in ml
   fixed release. Until then it is accepted residual risk, ignored explicitly in `deny.toml`
   under RUSTSEC-2025-0144.
 - **ml-kem 0.2.3** has no advisory at the time of the scan.
+
+## Phase 2 record
+
+### What landed
+
+- **KV is in-process only.** `SectorRequestHandler::handle_sector_request` takes a
+  `RequestOrigin` (`Local` or `Remote`). Network peers (`handle_incoming_sector`) and RPC (through
+  the new `RpcSectorDispatch` adapter) are `Remote`; services get the handler itself as their
+  `SectorDispatch`, which is `Local`. Every KV variant from a `Remote` origin is answered with
+  `ErrorCode::PolicyReject` before storage is touched, and counts a policy rejection. The `kv.*`
+  JSON-RPC methods are gone (method not found). The wire format is unchanged.
+- **RPC** (`crates/grid-rpc`):
+  - The CORS layer is removed, and tower-http no longer has the `cors` feature. Any request with
+    an `Origin` header gets 403, on every route.
+  - A Bearer token is required on every route, including the merged service routes (Interlink,
+    Zephyr, identity), by a middleware over the whole router. Missing, wrong or non-Bearer
+    credentials get 401. The comparison is constant time.
+  - With no key (or an empty one) configured, a token is generated from 32 bytes of OS randomness
+    (64 hex characters). A configured key shorter than 16 characters is refused (`WeakApiKey`).
+  - The zode writes the effective token to `<data_dir>/rpc.token`, owner-only (0600) on Unix,
+    through a fresh temporary file and a rename. Only the path is logged.
+  - `start` refuses a non-loopback bind address (`NonLoopbackBind`); `validate_bind_addr` lets
+    `zode-cli` and `zode-bin` check `--rpc-bind` and the settings up front.
+  - `RpcServer::auth_required` is removed; the status reports `rpc_auth_required = true` whenever
+    RPC runs.
+- **Service token key** (`crates/grid-service/src/registry.rs`): 32 bytes from `OsRng` instead of
+  a hash of the time and the PID.
+- **Per-program storage quotas:**
+  - `SectorStore::program_size_bytes` (required, no default) sums the log entry bytes stored for a
+    program; RocksDB walks the program prefix of the sectors column family.
+  - `ProgramQuota` in `crates/zode/src/sector_handler/quota.rs` keeps a usage counter per program,
+    loaded lazily from storage (no lock held during I/O). Every write path reserves before it
+    writes and releases on failure or duplicate: direct append, batch append, gossip `insert_at`
+    and the gossip conflict fallback.
+  - Over quota: `ErrorCode::StorageFull` on direct and batch appends,
+    `GossipRejectReason::QuotaExceeded { used, max }` on gossip. A gossip retry of an entry already
+    stored still reports `Duplicate`.
+  - `SectorLimitsConfig::max_per_program_bytes` defaults to `Some(1 GiB)`
+    (`DEFAULT_MAX_PER_PROGRAM_BYTES`); `zode-cli --max-program-bytes` overrides it, and `0` turns it
+    off.
+- **Relay** (`crates/grid-relayd`):
+  - The identity key file is created 0600 in the same call that creates it, and directories the
+    relay creates for it get 0700. An existing key file readable by group or others is tightened to
+    0600 with a warning; if that fails, the relay refuses to start.
+  - Circuits are capped at 1 hour and 1 GiB by default (they were 24 hours and unlimited).
+    `--max-circuit-secs` / `GRID_RELAY_MAX_CIRCUIT_SECS` (1 to 86400) and `--max-circuit-bytes` /
+    `GRID_RELAY_MAX_CIRCUIT_BYTES` (1 byte to 16 GiB) change them. The deploy scripts pass them
+    through and create the key directory 0700.
+  - `main.rs` is split into `config.rs`, `identity.rs` and `addr.rs`.
+
+### Tests for the done criteria
+
+- Remote peers cannot run any KV operation: `crates/zode/src/sector_handler/tests.rs`
+  (`remote_kv_requests_are_refused_and_change_nothing`, `rpc_dispatch_is_remote_and_refuses_kv`,
+  with `local_kv_requests_are_served` as the control).
+- Unauthenticated or cross-origin RPC is refused: `crates/grid-rpc/src/server/tests.rs` drives the
+  router without sockets (no token, wrong token and wrong scheme get 401; `Origin` and preflight
+  get 403; service routes need the token; `kv.put` is method not found; non-loopback bind and weak
+  keys are refused).
+- A program at its quota rejects further appends: single, batch and gossip appends, with the other
+  program unaffected, reservations released after a failed write, duplicates not counted, and usage
+  reloaded from existing data after a restart.
+- Relay: file and directory modes on create, tightening on load, and the cap parsing bounds.
+
+### Decisions
+
+- **KV refusal by origin, not by removing the wire variants.** Phase 2 promises no wire change, so
+  `SectorRequest::Kv*` stays and is refused for `Remote` callers.
+- **The token is required on service routes too.** Nothing in this repository calls those routes
+  over HTTP; an outside client has to send the token from `rpc.token`.
+- **Default quota of 1 GiB per program**, counting log entry payload bytes only. Proofs are bounded
+  by the proof size limit and the service KV is reachable only by local services, so neither is
+  counted. The quota is per node; it does not stop a peer spreading data over many programs a node
+  subscribes to, which write authentication in Phase 3 addresses.
+- **Relay caps of 1 hour and 1 GiB per circuit**, configurable. A relay that cannot tighten its key
+  file refuses to start rather than run with a readable key.
+- **Clippy is not yet a clean gate.** `cargo clippy --workspace --all-targets -- -D warnings`
+  already failed on master (grid-net, Zephyr, grid-storage `kv_prefix_scan`, zode-bin helpers);
+  the code this phase adds is clippy-clean. Clearing the existing lints is left to p6-cleanup.
+
+## Phase 3 decisions (settled before the phase)
+
+- **zid is vendored, not edited upstream.** The plan had p3-zid edit the sibling repo `../zid`.
+  Since the zid build fix, zid is a git dependency pinned to `346a9f4`, and zero-auth also depends
+  on the upstream crate, so a PQ-only break there would break other users. Phase 3 brings zid into
+  this workspace as `crates/zid`, a PQ-only fork, and points `[workspace.dependencies] zid` at it.
+  Upstream zid is left untouched.
+
+## Phase 5 decisions (settled before the phase)
+
+Taken from the spike report (`docs/security/p5-stark-spike.md`, prototype in `spikes/p5-stark`)
+and confirmed by the coordinator:
+
+- **Prover:** Plonky3 `p3-uni-stark` 0.8.0 with `HidingFriPcs` (ZK mode).
+- **Field and hash:** KoalaBear with its degree-5 extension; Keccak-256 for Merkle commitments and
+  Fiat-Shamir.
+- **FRI:** blowup 32, 50 queries, 16 bits of query proof-of-work and 10 bits of proof-of-work on
+  the batching step. That gives 128 bits of *proven* (not only conjectured) security.
+- **Crate:** `crates/grid-proof-stark` is built from the spike's modules.
+- **Toolchain:** the workspace moves to Rust 1.93 or newer (Plonky3 0.8 needs it).
+- **Size limits:** proofs are about 245 KiB, so the batch limits in
+  `crates/grid-core/src/sector_protocol.rs` (4 MiB per batch, which fits only about 16 proofs) are
+  resized to the measured proof size.
+- **Zero-knowledge conditions kept:** salted Merkle commitments; random generators seeded from the
+  OS; each commitment opened only once; panics in the verifier caught and treated as rejections;
+  the circuit is built from the bucket, never from the proof.

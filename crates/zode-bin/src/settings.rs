@@ -266,6 +266,8 @@ impl Settings {
                 .rpc_bind_addr
                 .parse()
                 .map_err(|e| format!("Bad RPC bind address: {e}"))?;
+            zode::validate_bind_addr(bind_addr)
+                .map_err(|e| format!("Bad RPC bind address: {e}"))?;
             RpcConfig {
                 enabled: true,
                 bind_addr,

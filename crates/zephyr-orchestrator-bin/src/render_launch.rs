@@ -163,7 +163,11 @@ fn preset_card(ui: &mut egui::Ui, preset: &NetworkPreset, selected: &NetworkPres
     resp.clicked()
 }
 
-fn render_throughput_inputs(ui: &mut egui::Ui, max_block_size: &mut usize, round_interval_ms: &mut u64) {
+fn render_throughput_inputs(
+    ui: &mut egui::Ui,
+    max_block_size: &mut usize,
+    round_interval_ms: &mut u64,
+) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = spacing::SM;
 
@@ -191,9 +195,12 @@ fn render_throughput_inputs(ui: &mut egui::Ui, max_block_size: &mut usize, round
 
         let tps_per_zone = *max_block_size as f64 * (1000.0 / *round_interval_ms as f64);
         ui.label(
-            egui::RichText::new(format!("{} tx/s per zone", fmt_float_comma(tps_per_zone, 0)))
-                .size(font_size::SMALL)
-                .color(colors::ACCENT),
+            egui::RichText::new(format!(
+                "{} tx/s per zone",
+                fmt_float_comma(tps_per_zone, 0)
+            ))
+            .size(font_size::SMALL)
+            .color(colors::ACCENT),
         );
     });
 }

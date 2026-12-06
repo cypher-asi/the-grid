@@ -258,8 +258,8 @@ impl ZoneConsensus {
             return Err("zone mismatch");
         }
         if proposal.header.epoch != self.epoch {
-            let in_epoch_grace = self.epoch_ticks <= EPOCH_GRACE_TICKS
-                && proposal.header.epoch + 1 == self.epoch;
+            let in_epoch_grace =
+                self.epoch_ticks <= EPOCH_GRACE_TICKS && proposal.header.epoch + 1 == self.epoch;
             if !in_epoch_grace {
                 warn!(
                     zone_id = self.zone_id,
@@ -441,11 +441,18 @@ impl ZoneConsensus {
             }
         }
 
-        if self.pending_proposal.as_ref().is_some_and(|p| p.block_hash == vote.block_hash) {
+        if self
+            .pending_proposal
+            .as_ref()
+            .is_some_and(|p| p.block_hash == vote.block_hash)
+        {
             self.ticks_in_round = 0;
         }
 
-        if let Some(cert) = self.cert_builder.add_vote(vote, self.parent_hash, self.height) {
+        if let Some(cert) = self
+            .cert_builder
+            .add_vote(vote, self.parent_hash, self.height)
+        {
             if cert.block_hash == self.parent_hash {
                 debug!(
                     zone_id = self.zone_id,
@@ -655,7 +662,9 @@ impl ZoneConsensus {
     /// checking whether any nullifiers have been spent since the proposal
     /// was created).
     pub fn pending_proposal_transactions(&self) -> Option<&[SpendTransaction]> {
-        self.pending_proposal.as_ref().map(|b| b.transactions.as_slice())
+        self.pending_proposal
+            .as_ref()
+            .map(|b| b.transactions.as_slice())
     }
 
     /// Cancel the pending proposal and return its transactions so the

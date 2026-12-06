@@ -78,9 +78,8 @@ pub(crate) fn spawn_traffic_generator(
                 continue;
             }
 
-            let exact =
-                cached_rate as f64 * backpressure_scale * (TICK_MS as f64 / 1000.0)
-                    + fractional_carry;
+            let exact = cached_rate as f64 * backpressure_scale * (TICK_MS as f64 / 1000.0)
+                + fractional_carry;
             let batch_size = exact as u64;
             fractional_carry = exact - batch_size as f64;
 

@@ -83,6 +83,11 @@ impl SectorStore for RocksStorage {
         collect_sectors(self, cf, program_id)
     }
 
+    fn program_size_bytes(&self, program_id: &ProgramId) -> Result<u64, StorageError> {
+        let cf = self.cf_handle(CF_SECTORS)?;
+        sum_program_bytes(self, cf, program_id)
+    }
+
     fn get_entry(
         &self,
         program_id: &ProgramId,
@@ -357,6 +362,24 @@ fn collect_programs(
         }
     }
     Ok(programs)
+}
+
+fn sum_program_bytes(
+    storage: &RocksStorage,
+    cf: &rocksdb::ColumnFamily,
+    program_id: &ProgramId,
+) -> Result<u64, StorageError> {
+    let prefix = program_id.as_bytes().as_slice();
+    let mode = rocksdb::IteratorMode::From(prefix, rocksdb::Direction::Forward);
+    let mut total = 0u64;
+    for item in storage.db().iterator_cf(cf, mode) {
+        let (key, value) = item?;
+        if !key.starts_with(prefix) {
+            break;
+        }
+        total = total.saturating_add(value.len() as u64);
+    }
+    Ok(total)
 }
 
 fn collect_sectors(

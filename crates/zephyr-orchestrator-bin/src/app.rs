@@ -9,11 +9,11 @@ use tokio::sync::{watch, Mutex};
 use crate::components::tokens::{colors, font_size, spacing};
 use crate::components::{status_bar_frame, title_bar_frame, title_bar_icon};
 use crate::node_manager::{self, ManagedNode};
+use crate::render_blockflow::BlockflowVisualization;
 use crate::render_dashboard;
 use crate::render_launch;
 use crate::render_log;
 use crate::render_nodes;
-use crate::render_blockflow::BlockflowVisualization;
 use crate::render_topology::TopologyVisualization;
 use crate::state::{AppPhase, AppState, LogLevel, NetworkPreset, RecentBlock, Tab};
 
@@ -109,13 +109,9 @@ impl OrchestratorApp {
         self.launch_rx = Some(rx);
 
         self.rt.spawn(async move {
-            let nodes = node_manager::launch_network(
-                preset,
-                max_block_size,
-                round_interval_ms,
-                shared,
-            )
-            .await;
+            let nodes =
+                node_manager::launch_network(preset, max_block_size, round_interval_ms, shared)
+                    .await;
             let _ = tx.send(nodes);
         });
     }

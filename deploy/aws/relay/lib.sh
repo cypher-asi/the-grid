@@ -17,6 +17,8 @@ fi
 : "${RELAY_LOG:=info}"
 : "${RELAY_MAX_RESERVATIONS:=256}"
 : "${RELAY_MAX_CIRCUITS:=512}"
+: "${RELAY_MAX_CIRCUIT_SECS:=3600}"
+: "${RELAY_MAX_CIRCUIT_BYTES:=1073741824}"
 : "${GRID_REPO_URL:=https://github.com/cypher-asi/the-grid}"
 : "${GRID_REPO_REF:=master}"
 : "${RELAY_BUILD_DIR:=/opt/the-grid}"
