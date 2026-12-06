@@ -1,0 +1,102 @@
+//! The one error type of the crate.
+
+use crate::identity::NodeId;
+
+/// Everything that can go wrong in z2z. Any error on a connection closes it.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// An I/O operation failed.
+    #[error("i/o error while {context}: {source}")]
+    Io {
+        /// What was being done.
+        context: &'static str,
+        /// The underlying error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// A deadline passed.
+    #[error("timed out during {0}")]
+    Timeout(&'static str),
+    /// A value had the wrong exact length.
+    #[error("{what}: expected {expected} bytes, got {got}")]
+    BadLength {
+        /// What was being decoded.
+        what: &'static str,
+        /// Required length.
+        expected: usize,
+        /// Actual length.
+        got: usize,
+    },
+    /// A value exceeded its hard limit.
+    #[error("{what}: {got} bytes exceeds the limit of {max}")]
+    TooLong {
+        /// What was too long.
+        what: &'static str,
+        /// The limit.
+        max: usize,
+        /// Actual length.
+        got: usize,
+    },
+    /// The peer offered a suite this build does not implement.
+    #[error("unknown suite {0}")]
+    UnknownSuite(u8),
+    /// AEAD decryption failed (tampering, replay, reordering or a wrong key).
+    #[error("decryption failed: {0}")]
+    Decrypt(&'static str),
+    /// AEAD encryption failed.
+    #[error("encryption failed: {0}")]
+    Encrypt(&'static str),
+    /// The responder's key does not match the node id that was dialed.
+    #[error("dialed {expected} but the peer is {got}")]
+    WrongPeer {
+        /// The node id the dialer expected.
+        expected: NodeId,
+        /// The node id the peer proved.
+        got: NodeId,
+    },
+    /// A signature did not verify or was malformed.
+    #[error("bad signature: {0}")]
+    BadSignature(&'static str),
+    /// A key was malformed or non-canonical.
+    #[error("invalid key: {0}")]
+    InvalidKey(&'static str),
+    /// The signer failed.
+    #[error("signing failed: {0}")]
+    Signing(String),
+    /// OS randomness was unavailable.
+    #[error("randomness unavailable: {0}")]
+    Randomness(String),
+    /// A node id string was malformed.
+    #[error("invalid node id: {0}")]
+    InvalidNodeId(&'static str),
+    /// An address string was malformed.
+    #[error("invalid address {input:?}: {reason}")]
+    InvalidAddr {
+        /// The offending input (truncated).
+        input: String,
+        /// Why it was rejected.
+        reason: &'static str,
+    },
+    /// The peer broke the wire protocol.
+    #[error("protocol violation: {0}")]
+    Protocol(&'static str),
+    /// The connection or listener is closed (possibly by an earlier error).
+    #[error("connection closed")]
+    Closed,
+    /// The operation is not supported by this transport.
+    #[error("unsupported: {0}")]
+    Unsupported(&'static str),
+    /// A configuration value is out of range.
+    #[error("invalid configuration: {0}")]
+    Config(&'static str),
+    /// A DNS name did not resolve to any address.
+    #[error("could not resolve {0}")]
+    Resolve(String),
+}
+
+impl Error {
+    /// Wrap an I/O error with what was being done.
+    pub(crate) fn io(context: &'static str) -> impl FnOnce(std::io::Error) -> Self {
+        move |source| Self::Io { context, source }
+    }
+}

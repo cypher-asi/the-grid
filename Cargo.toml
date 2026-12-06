@@ -23,6 +23,7 @@ members = [
   "crates/grid-services/zephyr",
   "crates/zephyr-orchestrator-bin",
   "crates/zid",
+  "crates/z2z",
 ]
 
 [workspace.dependencies]
