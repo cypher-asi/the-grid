@@ -25,6 +25,7 @@ pub mod params;
 pub mod schema;
 pub mod security;
 mod shape;
+pub mod spend;
 pub mod trace;
 mod verifier;
 

@@ -62,11 +62,10 @@ fn test_config(total_zones: u32) -> ZephyrConfig {
 
 fn dummy_spend(nullifier_byte: u8) -> SpendTransaction {
     SpendTransaction {
-        input_commitment: NoteCommitment([0; 32]),
-        nullifier: Nullifier([nullifier_byte; 32]),
+        input_commitment: NoteCommitment([0; 48]),
+        nullifier: Nullifier([nullifier_byte; 48]),
         outputs: vec![],
         proof: vec![],
-        public_signals: vec![],
     }
 }
 
@@ -80,7 +79,7 @@ fn criterion_1_routing_determinism() {
     let total_zones = 256u32;
 
     for byte in 0..=255u8 {
-        let nullifier = Nullifier([byte; 32]);
+        let nullifier = Nullifier([byte; 48]);
         let z1 = zone_for_nullifier(&nullifier, total_zones);
         let z2 = zone_for_nullifier(&nullifier, total_zones);
         let z3 = zone_for_nullifier(&nullifier, total_zones);
@@ -89,7 +88,7 @@ fn criterion_1_routing_determinism() {
         assert!(z1 < total_zones);
     }
 
-    let n = Nullifier([0xDE; 32]);
+    let n = Nullifier([0xDE; 48]);
     let zone_a = zone_for_nullifier(&n, total_zones);
     let zone_b = zone_for_nullifier(&n, total_zones);
     assert_eq!(
@@ -371,30 +370,36 @@ fn criterion_4_rotation_continuity() {
 
 #[test]
 fn criterion_5_invalid_proof_containment() {
+    use grid_proof_stark::spend::{Note, SpendKey};
+    use grid_services_zephyr::proof::{first_invalid_spend, prove_transaction, SpendChecker};
+
     let keys = make_keys(5);
     let validators = make_validators_from_keys(&keys);
     let config = test_config(8);
     let mut mempool = Mempool::new(0, 100);
+    let checker = SpendChecker::new().expect("checker");
 
-    let valid_spend = dummy_spend(0x10);
-    let invalid_spend = dummy_spend(0x20);
+    let owner = SpendKey::from_bytes(&[1; 32]).expect("key");
+    let payee = SpendKey::from_bytes(&[2; 32]).expect("key");
+    let input = Note::new(100, owner.public_key()).expect("note");
+    let valid = prove_transaction(
+        &owner,
+        &input,
+        [
+            (Note::new(70, payee.public_key()).expect("note"), vec![1; 8]),
+            (Note::new(30, owner.public_key()).expect("note"), vec![2; 8]),
+        ],
+    )
+    .expect("proves");
+    let no_proof = dummy_spend(0x20);
+    let mut stolen_proof = dummy_spend(0x30);
+    stolen_proof.proof = valid.proof.clone();
 
-    fn verify_proof(spend: &SpendTransaction) -> bool {
-        !spend.proof.is_empty()
+    for tx in [valid.clone(), no_proof.clone(), stolen_proof.clone()] {
+        if checker.check(&tx) {
+            mempool.insert(tx);
+        }
     }
-
-    let valid_with_proof = SpendTransaction {
-        proof: vec![1, 2, 3],
-        ..valid_spend.clone()
-    };
-
-    if verify_proof(&valid_with_proof) {
-        mempool.insert(valid_with_proof);
-    }
-    if verify_proof(&invalid_spend) {
-        mempool.insert(invalid_spend);
-    }
-
     assert_eq!(mempool.len(), 1, "only proof-verified spends enter mempool");
 
     let seed = [0u8; 32];
@@ -403,23 +408,18 @@ fn criterion_5_invalid_proof_containment() {
 
     let spends = mempool.drain_proposal(64);
     let mut consensus = ZoneConsensus::new(0, 0, committee, leader_id, [0; 32], config, 0);
-
-    let block = match consensus
-        .propose(spends, make_sign_fn(find_key(&keys, &leader_id)))
-        .unwrap()
-    {
+    let sign = make_sign_fn(find_key(&keys, &leader_id));
+    let block = match consensus.propose(spends, sign).unwrap() {
         ConsensusAction::BroadcastProposal(p) => p,
         _ => panic!("expected proposal"),
     };
+    assert_eq!(block.transactions, vec![valid.clone()]);
+    assert_eq!(first_invalid_spend(&checker, &block), None);
 
-    assert_eq!(block.transactions.len(), 1);
-    assert!(
-        !block.transactions[0].proof.is_empty(),
-        "all spends in block must have valid proofs"
-    );
-    assert_eq!(
-        block.transactions[0].nullifier,
-        Nullifier([0x10; 32]),
-        "only the valid spend should be in the block"
-    );
+    // A proposal smuggling in a spend without a valid proof is rejected.
+    for bad in [no_proof, stolen_proof] {
+        let mut forged = block.clone();
+        forged.transactions.push(bad);
+        assert_eq!(first_invalid_spend(&checker, &forged), Some(1));
+    }
 }

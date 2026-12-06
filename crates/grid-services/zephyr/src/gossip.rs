@@ -245,7 +245,7 @@ mod tests {
         handler.add_consensus_topic("prog/cons_5".to_owned());
 
         let msg = ZephyrConsensusMessage::Reject(SpendReject {
-            nullifier: Nullifier([1; 32]),
+            nullifier: Nullifier([1; 48]),
             reason: RejectReason::DuplicateNullifier,
         });
         let data = grid_core::encode_canonical(&msg).unwrap();
@@ -277,11 +277,10 @@ mod tests {
         handler.add_zone_topic("prog/zone_1".to_owned());
 
         let msg = ZephyrZoneMessage::SubmitSpend(SpendTransaction {
-            input_commitment: NoteCommitment([0; 32]),
-            nullifier: Nullifier([1; 32]),
+            input_commitment: NoteCommitment([0; 48]),
+            nullifier: Nullifier([1; 48]),
             outputs: vec![],
             proof: vec![2, 3],
-            public_signals: vec![],
         });
         let data = grid_core::encode_canonical(&msg).unwrap();
 

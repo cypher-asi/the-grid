@@ -11,6 +11,7 @@ grid-core = { path = "../../grid-core" }
 grid-crypto = { path = "../../grid-crypto" }
 grid-service = { path = "../../grid-service" }
 grid-programs-zephyr = { path = "../../grid-programs/zephyr" }
+grid-proof-stark = { path = "../../grid-proof-stark" }
 ed25519-dalek = { version = "2", features = ["alloc"] }
 dashmap = "6"
 async-trait = "0.1"
@@ -27,6 +28,11 @@ thiserror = "2"
 tokio = { version = "1", features = ["sync", "time", "rt"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tracing = "0.1"
+
+[features]
+# Lets `skip_proof_verification = true` take effect, for load tests with
+# dummy proofs. Without it, a config that skips verification fails to start.
+test-skip-proof-verification = []
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }

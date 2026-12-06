@@ -152,14 +152,14 @@ pub(crate) fn spawn_traffic_generator(
 
 fn make_random_spend(seq: &mut u64) -> SpendTransaction {
     let mut rng = rand::thread_rng();
-    let mut nullifier_bytes = [0u8; 32];
+    let mut nullifier_bytes = [0u8; 48];
     nullifier_bytes[..8].copy_from_slice(&seq.to_le_bytes());
     rng.fill(&mut nullifier_bytes[8..]);
 
-    let mut commitment_bytes = [0u8; 32];
+    let mut commitment_bytes = [0u8; 48];
     rng.fill(&mut commitment_bytes[..]);
 
-    let mut output_commitment = [0u8; 32];
+    let mut output_commitment = [0u8; 48];
     rng.fill(&mut output_commitment[..]);
 
     SpendTransaction {
@@ -170,7 +170,6 @@ fn make_random_spend(seq: &mut u64) -> SpendTransaction {
             encrypted_data: vec![0u8; 32],
         }],
         proof: vec![0u8; 64],
-        public_signals: vec![],
     }
 }
 
