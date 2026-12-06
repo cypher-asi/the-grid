@@ -1,0 +1,5 @@
+[toolchain]
+# Plonky3 0.8 uses `maybe_uninit_slice` (stable since Rust 1.93); the
+# workspace's 1.90 stable cannot build it.
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]

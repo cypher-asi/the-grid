@@ -1,0 +1,44 @@
+[package]
+name = "p5-stark-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Phase 5 spike: Plonky3 uni-stark + HidingFriPcs shape proof for GRID sectors"
+license = "MIT OR Apache-2.0"
+
+# Not a member of the root workspace: the spike must not touch the GRID build.
+[workspace]
+
+[lib]
+doctest = false
+
+[dependencies]
+p3-air = "=0.8.0"
+p3-challenger = "=0.8.0"
+p3-commit = "=0.8.0"
+p3-dft = "=0.8.0"
+p3-field = "=0.8.0"
+p3-fri = "=0.8.0"
+p3-keccak = "=0.8.0"
+p3-koala-bear = "=0.8.0"
+p3-matrix = "=0.8.0"
+p3-merkle-tree = "=0.8.0"
+p3-poseidon2 = "=0.8.0"
+p3-poseidon2-air = "=0.8.0"
+p3-symmetric = "=0.8.0"
+p3-uni-stark = { version = "=0.8.0", features = ["parallel"] }
+p3-maybe-rayon = { version = "=0.8.0", features = ["parallel"] }
+rand = { version = "0.10.1", features = ["chacha"] }
+postcard = { version = "1", features = ["use-std"] }
+serde = "1"
+thiserror = "2"
+
+[profile.release]
+debug = false
+
+# Trace generation and the DFTs are too slow unoptimized for the tests.
+[profile.test]
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 3
