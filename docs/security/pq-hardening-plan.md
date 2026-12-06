@@ -614,3 +614,90 @@ and confirmed by the coordinator:
 - **Zero-knowledge conditions kept:** salted Merkle commitments; random generators seeded from the
   OS; each commitment opened only once; panics in the verifier caught and treated as rejections;
   the circuit is built from the bucket, never from the proof.
+
+## Phase 5 shape-b design (written before the build)
+
+p5-shape-a proves that an encrypted entry is a well-formed, padded encryption bound to its program
+and sector. p5-shape-b adds that the plaintext is a record of the program's schema. This was the
+most uncertain milestone, so the design is fixed here first.
+
+### Approach: a fixed layout, not CBOR in the AIR
+
+Parsing CBOR inside the AIR (variable-length headers, major types, map keys, canonical ordering)
+would make the statement large and hard to review. Instead, a program that wants proved
+conformance declares a **fixed layout** (`grid_core::FixedLayout`) derived from its
+`FieldSchema`. An encrypted entry of such a program carries the record in that layout, not as
+CBOR. Public entries are unchanged (CBOR, checked by `FieldSchema::validate_cbor`).
+
+- **Elements.** The record is a sequence of 24-bit elements (3 bytes each, little-endian), so the
+  content bytes the cipher pads are exactly `3 x` the number of elements. The layout fills the whole
+  bucket: its length header is the constant `3 * (12 * blocks - 1)`.
+- **Rows.** Every field starts on a 12-element row (one duplex block). Row 0 holds the length header
+  and 11 reserved zero elements. A field's unused slots are zero.
+- **Field kinds**, from `CborType`:
+
+  | Kind | From | Row content |
+  | --- | --- | --- |
+  | `U64` | `UnsignedInt` (and `NegativeInt` as its magnitude) | 3 limbs of 24, 24 and 16 bits |
+  | `Bool` | `Bool` | 1 element in {0, 1} |
+  | `Bytes(rows)` / `Text(rows)` | `ByteString` / `TextString` | a length element, then data elements over `rows` rows |
+
+  `Array`, `Map` and `Null` fields are not supported in fixed layouts.
+- **Optional fields** start their row with a presence element in {0, 1}; when it is 0 every other
+  element of the row is 0 (for a byte field this forces length 0, and with it all its data).
+- **Variable fields** declare their size in rows; the capacity is
+  `3 * (12 * rows - 1 - presence)` bytes, so the length bound is exact. The last field may take
+  `Rest`: every row left in the bucket. A layout therefore instantiates differently per bucket, and
+  the prover picks the smallest bucket the record fits.
+- **Schema binding.** `schema_hash` is `SHA-256("grid/fixed-layout/v1" || canonical CBOR of the
+  layout)`. The zode takes the layout from the program's rules, never from the proof; the proof's
+  `schema_hash` must equal it, and the hash is also absorbed into the transcript domain separator.
+
+### Constraints added to the shape AIR
+
+All data rows get, per plaintext slot (12 per row):
+
+- **Range:** 24 bit columns with `pt = sum(bit_i * 2^i)` and boolean bits. Every plaintext element is
+  below `2^24`, which also closes the spike's gap (content elements other than the boundary element
+  were not range-checked).
+- **Byte flags:** three boolean witness columns `z0, z1, z2` ("byte k is zero"), with
+  `bit_i * z_(i/8) = 0` and `z0 => z1 => z2`. `allowed = 3 - z0 - z1 - z2` is how many low bytes
+  of the element may be non-zero.
+
+The layout turns into periodic columns (built by the verifier from the bucket and the layout):
+
+- **Fixed slots** pin the byte flags to constants: U64 limbs allow 3, 3 and 2 bytes, reserved and
+  unused slots allow 0, and Bool and presence slots allow 1 byte with bits 1..7 also zero.
+- **Presence rows:** `(1 - pt_0) * pt_j = 0` for the rest of the row.
+- **Variable fields:** two columns carried through the field's rows, `FLEN` (the length element)
+  and `FACC` (the running sum of `allowed` over the data slots). On the field's last row
+  `FLEN = FACC`. Across consecutive data elements `z2_j => z0_(j+1)`, so the allowed bytes are a
+  prefix of exactly `FLEN` bytes: no stray byte after the field and no length beyond the capacity.
+- **Header:** the length header equals the layout's constant, so the existing padding constraints
+  force everything after the layout to zero.
+
+Entries of programs without a layout keep the shape-a statement (empty `schema_hash`), which now
+also range-checks every element.
+
+### Interlink v2
+
+Encrypted Interlink v2 entries use this layout (`InterlinkDescriptor::fixed_layout`):
+`timestamp_ms: U64`, `channel_id: Bytes(2 rows, 69 B)`, `sender_did: Text(2 rows, 69 B)`,
+`content: Text(Rest)` (789 B in the 1 KB bucket, 3849 B in the 4 KB bucket). `ZMessage` converts to
+and from the layout record in the interlink program; the SDK seals and opens through it. Public
+entries stay CBOR.
+
+### Not proved
+
+- UTF-8 validity of `Text` fields; readers still check it when decoding.
+- Any rule beyond the type and length (for example that `sender_did` is a DID); the writer
+  signature and the readers cover those.
+
+### Decisions
+
+- Fixed layout instead of in-AIR CBOR parsing (the safe, conventional option the spike recommends).
+- Fields are row-aligned; the wasted slots cost nothing in the trace, which is fixed-size anyway.
+- Variable fields are sized in rows so the AIR's bound is exactly the declared maximum.
+- One layout per program, instantiated per bucket through a `Rest` field.
+- Range checks use bit columns (no lookup argument in `p3-uni-stark`); this widens the trace by
+  about 330 columns, so proofs grow and the size limits are re-measured in this step.
