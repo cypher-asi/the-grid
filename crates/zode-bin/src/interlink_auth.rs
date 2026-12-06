@@ -1,7 +1,7 @@
 //! Writer signatures on the Interlink tab's appends.
 //!
 //! Every entry this app writes is signed with the user's machine key in
-//! [`ChannelMode::Encrypted`] (see `grid_sdk::sector`), stored with its
+//! its channel's [`ChannelMode`] (see `grid_sdk::sector`), stored with its
 //! writer next to it, and gossiped with the writer so peers accept it.
 //! Every entry it shows is checked against the writer stored with it,
 //! whether it was written here, received by gossip or fetched in catch-up.
@@ -9,8 +9,8 @@
 use std::sync::Arc;
 
 use grid_core::{
-    ChannelMode, GossipSectorAppend, ProgramId, SectorId, SectorReadLogResponse, ShapeProof,
-    WriterSignature,
+    ChannelMode, GossipSectorAppend, ProgramId, SectorAppendRequest, SectorId,
+    SectorReadLogResponse, ShapeProof, WriterSignature,
 };
 use grid_crypto::SectorKey;
 use grid_sdk::SectorCiphertext;
@@ -30,17 +30,19 @@ impl From<grid_sdk::SignatureStatus> for SignatureStatus {
     }
 }
 
-/// One encrypted entry signed by its writer, ready to store and gossip.
+/// One entry signed by its writer, ready to store and gossip.
 pub(crate) struct SignedAppend {
     program_id: ProgramId,
     sector_id: SectorId,
-    ciphertext: SectorCiphertext,
+    entry: Vec<u8>,
     shape_proof: Option<ShapeProof>,
+    mode: ChannelMode,
     writer: WriterSignature,
 }
 
 impl SignedAppend {
-    /// Sign `ciphertext` for `(program_id, sector_id)` with `signer`.
+    /// Sign `ciphertext` as an encrypted entry of `(program_id, sector_id)`
+    /// with `signer`.
     pub(crate) fn sign(
         signer: &MachineKeyPair,
         program_id: ProgramId,
@@ -53,8 +55,38 @@ impl SignedAppend {
         Ok(Self {
             program_id,
             sector_id,
-            ciphertext,
+            entry: ciphertext.into_bytes(),
             shape_proof,
+            mode: ChannelMode::Encrypted,
+            writer,
+        })
+    }
+
+    /// Sign `plaintext_cbor` as a public entry of `(program_id, sector_id)`
+    /// with `signer`. Public entries never carry a shape proof.
+    pub(crate) fn public(
+        signer: &MachineKeyPair,
+        program_id: ProgramId,
+        sector_id: &SectorId,
+        plaintext_cbor: &[u8],
+    ) -> Result<Self, String> {
+        let request =
+            grid_sdk::public_append_request(signer, &program_id, sector_id, plaintext_cbor)
+                .map_err(|e| format!("Sign append failed: {e}"))?;
+        Self::from_request(request)
+    }
+
+    /// Take a signed SDK append request to store and gossip it locally.
+    pub(crate) fn from_request(request: SectorAppendRequest) -> Result<Self, String> {
+        let writer = request
+            .writer
+            .ok_or_else(|| "Append request has no writer signature".to_string())?;
+        Ok(Self {
+            program_id: request.program_id,
+            sector_id: request.sector_id,
+            entry: request.entry,
+            shape_proof: request.shape_proof,
+            mode: request.mode,
             writer,
         })
     }
@@ -64,11 +96,7 @@ impl SignedAppend {
     /// entry is already stored, and readers then see it as unsigned.
     pub(crate) fn store<S: SectorStore>(&self, storage: &S) -> Result<u64, String> {
         let index = storage
-            .append(
-                &self.program_id,
-                &self.sector_id,
-                self.ciphertext.as_bytes(),
-            )
+            .append(&self.program_id, &self.sector_id, &self.entry)
             .map_err(|e| format!("Sector append failed: {e}"))?;
         if let Some(ref proof) = self.shape_proof {
             let stored = encode_cbor(proof).and_then(|bytes| {
@@ -98,9 +126,9 @@ impl SignedAppend {
             program_id: self.program_id,
             sector_id: self.sector_id,
             index,
-            payload: self.ciphertext.into_bytes(),
+            payload: self.entry,
             shape_proof: self.shape_proof,
-            mode: ChannelMode::Encrypted,
+            mode: self.mode,
             writer: Some(self.writer),
         }
     }
@@ -161,12 +189,32 @@ pub(crate) fn decrypt_stored<S: SectorStore>(
         sector_id,
     )
     .map_err(|e| format!("Decrypt: {e}"))?;
-    Ok(DisplayMessage {
+    Ok(display_message(msg, status))
+}
+
+/// Decode the stored public entry at `index` and check it against its
+/// stored writer signature.
+pub(crate) fn verify_public_stored<S: SectorStore>(
+    storage: &S,
+    program_id: &ProgramId,
+    sector_id: &SectorId,
+    index: u64,
+    entry: &[u8],
+) -> Result<DisplayMessage, String> {
+    let writer = load_writer(storage, program_id, sector_id, index);
+    let (msg, status) =
+        grid_sdk::sector_verify_public(entry, writer.as_ref(), program_id, sector_id)
+            .map_err(|e| format!("Decode: {e}"))?;
+    Ok(display_message(msg, status))
+}
+
+fn display_message(msg: grid_sdk::ZMessage, status: grid_sdk::SignatureStatus) -> DisplayMessage {
+    DisplayMessage {
         sender: msg.sender_did,
         content: msg.content,
         timestamp_ms: msg.timestamp_ms,
         signature_status: status.into(),
-    })
+    }
 }
 
 fn store_writer<S: SectorStore>(
@@ -184,7 +232,7 @@ fn store_writer<S: SectorStore>(
 
 /// The writer stored for an entry. An unreadable or undecodable writer is
 /// treated as none, so the entry shows as unsigned.
-fn load_writer<S: SectorStore>(
+pub(crate) fn load_writer<S: SectorStore>(
     storage: &S,
     program_id: &ProgramId,
     sector_id: &SectorId,
