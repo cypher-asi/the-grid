@@ -34,4 +34,5 @@ zid = { workspace = true }
 async-trait = "0.1"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+z2z = { path = "../z2z", features = ["relay-server"] }
 zid = { workspace = true, features = ["testkit"] }
