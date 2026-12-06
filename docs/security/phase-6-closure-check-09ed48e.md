@@ -1,0 +1,14 @@
+# Phase 6 closure check at `09ed48e`
+
+**Decision: keep Phase 6 open.** This is a source audit of `origin/master` at `09ed48e22f4fe64ea60df51994682e1e0750a444`, not a test result or the independent security review. PR [#24](https://github.com/cypher-asi/the-grid/pull/24)'s repaired head, landing commit and check results were not verified. RUS515 owns the repair; no build was repeated for this audit.
+
+| Plan item | Evidence on the audited target | Outstanding before closure |
+| --- | --- | --- |
+| Cleanup | No WASM host stub module under `crates/grid-service/src` or ZFS placeholder under `crates/grid-programs`. `deny.toml` lines 19–34 record advisory-ignore reasons and the non-migration review. | Supply a clean `cargo machete` result for the release revision. |
+| Dependency and release gates | `.github/workflows/supply-chain.yml` line 38 runs `cargo deny --locked check bans -W banned`. `scripts/check-release-features.sh` checks linked dependencies and the proof-bypass feature for the three shipped binaries separately. | Make bans fail CI. Provide passing hard-ban, linked-tree and per-binary feature results. A script in the tree is not evidence that CI ran it. |
+| Decoder and integration gates | `fuzz/fuzz_targets/` contains handshake, record, node message/channel and grid-net CBOR harnesses. `scripts/fuzz-smoke.sh` enumerates targets. `crates/zode/tests/it/{proofs,authz,flood}.rs` cover negative proofs, remote request authorization and honest traffic during a flood. | Attach the fuzz and integration results, including the optimized flood test; a debug suite alone does not run that timing gate. |
+| Encrypted Interlink screens | `crates/zode-bin/src/interlink/ui.rs` lines 15–44 render messages and composition, and label the channel public. No encrypted create or join flow was identified. | Demonstrate both flows on the landed app and include them in the review scope. Library support alone does not fulfill the Phase 4 carryover. |
+| Documentation | `README.md` lines 46–50 and 77, `docs/grid-protocol.md` lines 19 and 63 and the v0.6.0 HTML whitepaper still describe legacy networking or proofs. The v0.1.0 architecture and crypto specs defer their rewrite; `docs/spec/v0.3.0/z2z.md` exists. | Update current docs and published whitepaper to describe z2z and the deployed proof statements; distinguish historical specs from current ones. |
+| Review package | The hardening plan, STARK spike and z2z spec exist. No assembled revision-specific review package was identified. | Index the applicable z2z and proof specifications, threat model, screen scope, test evidence and residual risks at the landed SHA. The exit criterion is a package ready for review, not a claim that external review has occurred. |
+
+Re-evaluate against the release SHA after the repair lands. Record the PR-to-target link and cite existing check runs or artifacts instead of inferring success from source files.
