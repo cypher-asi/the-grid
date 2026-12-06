@@ -293,7 +293,10 @@ impl<S: SectorStore> SectorRequestHandler<S> {
         if entries.len() > MAX_BATCH_ENTRIES {
             return Err(ErrorCode::BatchTooLarge);
         }
-        let total: usize = entries.iter().map(|e| e.entry.len()).sum();
+        let total: usize = entries
+            .iter()
+            .map(SectorBatchAppendEntry::payload_bytes)
+            .sum();
         if total > MAX_BATCH_PAYLOAD_BYTES {
             return Err(ErrorCode::BatchTooLarge);
         }

@@ -2,7 +2,7 @@
 name = "zid"
 version = "0.3.0"
 edition = "2021"
-rust-version = "1.87"
+rust-version.workspace = true
 description = "Post-quantum-only identity keys: HKDF-SHA-512 derivation, ML-DSA-87 signing, ML-KEM-1024 encapsulation"
 license = "MIT"
 readme = "README.md"

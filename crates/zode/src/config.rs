@@ -252,7 +252,7 @@ impl Default for ProgramRules {
 /// - ZID v2: owner only, encrypted.
 /// - Interlink v1 and v2: any authenticated writer, mode chosen per
 ///   channel; public entries are checked against the Interlink schemas, and
-///   encrypted v2 entries need a Groth16 shape proof.
+///   encrypted v2 entries need a STARK shape proof.
 pub fn default_program_rules() -> HashMap<ProgramId, ProgramRules> {
     let mut rules = HashMap::new();
     let mut add = |pid: Result<ProgramId, grid_core::GridError>, program_rules| {
@@ -280,7 +280,7 @@ pub fn default_program_rules() -> HashMap<ProgramId, ProgramRules> {
     );
     for (descriptor, proof_system) in [
         (InterlinkDescriptor::v1(), None),
-        (InterlinkDescriptor::v2(), Some(ProofSystem::Groth16)),
+        (InterlinkDescriptor::v2(), Some(ProofSystem::Stark)),
     ] {
         add(
             descriptor.program_id(),

@@ -150,7 +150,7 @@ fn zmessage_empty_content() {
 #[test]
 fn interlink_v2_descriptor_has_proof_system() {
     let desc = InterlinkDescriptor::v2();
-    assert_eq!(desc.proof_system, Some(ProofSystem::Groth16));
+    assert_eq!(desc.proof_system, Some(ProofSystem::Stark));
 }
 
 #[test]

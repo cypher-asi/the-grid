@@ -22,9 +22,9 @@ fn global_descriptor_program_id_is_deterministic() {
 }
 
 #[test]
-fn spend_descriptor_defaults_to_groth16() {
+fn spend_descriptor_defaults_to_stark() {
     let d = ZephyrSpendDescriptor::new();
-    assert_eq!(d.proof_system, grid_core::ProofSystem::Groth16);
+    assert_eq!(d.proof_system, grid_core::ProofSystem::Stark);
 }
 
 #[test]

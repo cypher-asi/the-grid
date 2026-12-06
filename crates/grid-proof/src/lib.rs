@@ -1,169 +1,143 @@
 #![forbid(unsafe_code)]
-//! Pluggable Valid-Sector proof verification for the Grid.
+//! Pluggable shape proof verification for the Grid.
 //!
-//! Provides the [`ProofVerifier`] trait that Zodes use to verify incoming
-//! sector proofs, plus the [`NoopVerifier`] default for v0.1.0.
+//! Provides the [`ProofVerifier`] trait that zodes use to verify the shape
+//! proofs attached to encrypted entries, and the [`ProofVerifierRegistry`]
+//! that picks a verifier by the proof system a program requires.
 //!
 //! # Proof semantics
 //!
-//! Proofs attest that encrypted sector content conforms to a program's
-//! field schema without revealing the plaintext. Verification is bound to
-//! `(cid, program_id, version)` and uses per-program verifier keys.
-//!
-//! # Verifier key storage
-//!
-//! Verifier keys are loaded by the [`ProofVerifier`] implementation from a
-//! local program store. The store location is implementation-defined and
-//! configured via `ZodeConfig` (see `zode`).
+//! A shape proof attests, in zero knowledge, that an encrypted entry is a
+//! well-formed encryption bound to its program and sector. The statement is
+//! rebuilt from the append itself ([`ShapeStatement`]); nothing public is
+//! taken from the proof. The concrete system is `grid-proof-stark`.
 
 mod error;
-mod noop;
 mod verifier;
 
 pub use error::ProofError;
-pub use noop::NoopVerifier;
-pub use verifier::{ProofVerifier, ProofVerifierRegistry, VerifiedSector};
+pub use verifier::{ProofVerifier, ProofVerifierRegistry, ShapeStatement, VerifiedSector};
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use grid_core::{CiphertextHash, ProgramId, ProofSystem, SchemaHash, SectorId, ShapeProof};
+
     use super::*;
-    use grid_core::{Cid, ProgramId};
 
-    fn test_cid() -> Cid {
-        Cid::from_ciphertext(b"test ciphertext")
+    /// Accepts a proof whose bytes equal the entry.
+    struct EchoVerifier;
+
+    impl ProofVerifier for EchoVerifier {
+        fn verify(
+            &self,
+            statement: &ShapeStatement<'_>,
+            proof: &ShapeProof,
+        ) -> Result<VerifiedSector, ProofError> {
+            if proof.proof_bytes == statement.entry {
+                Ok(VerifiedSector::of(statement))
+            } else {
+                Err(ProofError::VerificationFailed {
+                    reason: "bytes differ".into(),
+                })
+            }
+        }
     }
 
-    fn test_program_id() -> ProgramId {
-        ProgramId::from_descriptor_bytes(b"test program descriptor")
+    fn proof(system: ProofSystem, bytes: &[u8]) -> ShapeProof {
+        ShapeProof {
+            proof_system: system,
+            ciphertext_hash: CiphertextHash(vec![0; 48]),
+            proof_bytes: bytes.to_vec(),
+            schema_hash: SchemaHash(Vec::new()),
+            size_bucket: 1024,
+        }
+    }
+
+    fn registry() -> ProofVerifierRegistry {
+        let mut registry = ProofVerifierRegistry::new();
+        registry.register(ProofSystem::Stark, Arc::new(EchoVerifier));
+        registry
+    }
+
+    fn ids() -> (ProgramId, SectorId) {
+        (
+            ProgramId::from_descriptor_bytes(b"test program"),
+            SectorId::from_bytes(b"sector".to_vec()),
+        )
     }
 
     #[test]
-    fn noop_verifier_always_succeeds() {
-        let verifier = NoopVerifier;
-        let cid = test_cid();
-        let pid = test_program_id();
-
-        let verified = verifier.verify(&cid, &pid, 1, b"any proof", None).unwrap();
-        assert_eq!(verified.cid, cid);
-        assert_eq!(verified.program_id, pid);
-        assert_eq!(verified.version, 1);
+    fn dispatches_on_the_required_system() {
+        let (program_id, sector_id) = ids();
+        let statement = ShapeStatement {
+            program_id: &program_id,
+            sector_id: &sector_id,
+            entry: b"entry",
+        };
+        let verified = registry()
+            .verify(
+                ProofSystem::Stark,
+                &statement,
+                &proof(ProofSystem::Stark, b"entry"),
+            )
+            .expect("verifies");
+        assert_eq!(verified, VerifiedSector::of(&statement));
+        assert!(registry()
+            .verify(
+                ProofSystem::Stark,
+                &statement,
+                &proof(ProofSystem::Stark, b"other")
+            )
+            .is_err());
     }
 
     #[test]
-    fn noop_verifier_succeeds_with_empty_proof() {
-        let verifier = NoopVerifier;
-        let result = verifier.verify(&test_cid(), &test_program_id(), 0, b"", None);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn noop_verifier_succeeds_with_payload_context() {
-        let verifier = NoopVerifier;
-        let result = verifier.verify(
-            &test_cid(),
-            &test_program_id(),
-            42,
-            b"proof bytes",
-            Some(b"context bytes"),
+    fn a_proof_claiming_another_system_is_rejected() {
+        let (program_id, sector_id) = ids();
+        let statement = ShapeStatement {
+            program_id: &program_id,
+            sector_id: &sector_id,
+            entry: b"entry",
+        };
+        let result = registry().verify(
+            ProofSystem::Stark,
+            &statement,
+            &proof(ProofSystem::None, b"entry"),
         );
-        let verified = result.unwrap();
-        assert_eq!(verified.version, 42);
+        assert!(matches!(result, Err(ProofError::WrongProofSystem { .. })));
     }
 
     #[test]
-    fn proof_error_verifier_not_found() {
-        let err = ProofError::VerifierNotFound {
-            proof_system: "Groth16".into(),
+    fn a_missing_verifier_is_an_error() {
+        let (program_id, sector_id) = ids();
+        let statement = ShapeStatement {
+            program_id: &program_id,
+            sector_id: &sector_id,
+            entry: b"entry",
         };
-        assert!(err.to_string().contains("Groth16"));
-    }
-
-    #[test]
-    fn proof_error_verification_failed() {
-        let err = ProofError::VerificationFailed {
-            reason: "invalid circuit".into(),
-        };
-        assert!(err.to_string().contains("invalid circuit"));
-    }
-
-    #[test]
-    fn proof_error_invalid_format() {
-        let err = ProofError::InvalidProofFormat {
-            reason: "truncated".into(),
-        };
-        assert!(err.to_string().contains("truncated"));
-    }
-
-    #[test]
-    fn verified_sector_equality() {
-        let cid = test_cid();
-        let pid = test_program_id();
-
-        let a = VerifiedSector {
-            cid,
-            program_id: pid,
-            version: 1,
-        };
-        let b = VerifiedSector {
-            cid,
-            program_id: pid,
-            version: 1,
-        };
-        assert_eq!(a, b);
-
-        let c = VerifiedSector {
-            cid,
-            program_id: pid,
-            version: 2,
-        };
-        assert_ne!(a, c);
+        let registry = ProofVerifierRegistry::new();
+        assert!(!registry.has_verifier(&ProofSystem::Stark));
+        let result = registry.verify(
+            ProofSystem::Stark,
+            &statement,
+            &proof(ProofSystem::Stark, b"entry"),
+        );
+        assert!(matches!(result, Err(ProofError::VerifierNotFound { .. })));
     }
 
     #[test]
     fn proof_verifier_is_object_safe() {
-        let verifier: Box<dyn ProofVerifier> = Box::new(NoopVerifier);
-        let result = verifier.verify(&test_cid(), &test_program_id(), 1, b"", None);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn proof_verifier_registry_dispatch() {
-        use grid_core::ProofSystem;
-        use std::sync::Arc;
-
-        let mut registry = ProofVerifierRegistry::new();
-        registry.register(ProofSystem::None, Arc::new(NoopVerifier));
-
-        assert!(registry.has_verifier(&ProofSystem::None));
-
-        let result = registry.verify(
-            &ProofSystem::None,
-            &test_cid(),
-            &test_program_id(),
-            1,
-            b"proof",
-            None,
-        );
-        let verified = result.expect("registry dispatch should succeed");
-        assert_eq!(verified.cid, test_cid());
-        assert_eq!(verified.program_id, test_program_id());
-    }
-
-    #[test]
-    fn proof_verifier_registry_missing_system() {
-        use grid_core::ProofSystem;
-
-        let registry = ProofVerifierRegistry::new();
-        assert!(!registry.has_verifier(&ProofSystem::Groth16));
-
-        let result = registry.verify(
-            &ProofSystem::Groth16,
-            &test_cid(),
-            &test_program_id(),
-            1,
-            b"proof",
-            None,
-        );
-        assert!(result.is_err());
+        let verifier: Box<dyn ProofVerifier> = Box::new(EchoVerifier);
+        let (program_id, sector_id) = ids();
+        let statement = ShapeStatement {
+            program_id: &program_id,
+            sector_id: &sector_id,
+            entry: b"x",
+        };
+        assert!(verifier
+            .verify(&statement, &proof(ProofSystem::Stark, b"x"))
+            .is_ok());
     }
 }

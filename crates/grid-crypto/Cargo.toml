@@ -2,7 +2,8 @@
 name = "grid-crypto"
 version = "0.2.0"
 edition = "2021"
-description = "Grid client-side encryption: Poseidon sponge sector encryption and hybrid key wrapping"
+rust-version.workspace = true
+description = "Grid client-side encryption: XChaCha20-Poly1305 sector encryption, ML-KEM key wrapping and writer signatures"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
@@ -17,10 +18,6 @@ zeroize = { version = "1", features = ["derive"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 zid = { workspace = true }
 grid-core = { path = "../grid-core" }
-ark-ff = "0.5"
-ark-bn254 = "0.5"
-ark-serialize = "0.5"
-ark-crypto-primitives = { version = "0.5", features = ["sponge"] }
 
 [dev-dependencies]
 rand = "0.8"

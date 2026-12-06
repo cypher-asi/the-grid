@@ -2,6 +2,7 @@
 name = "grid-core"
 version = "0.2.0"
 edition = "2021"
+rust-version.workspace = true
 description = "Grid shared types, canonical CBOR serialization, and protocol messages"
 license = "MIT OR Apache-2.0"
 

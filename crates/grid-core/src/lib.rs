@@ -30,7 +30,7 @@ pub use sector_protocol::{
     SectorBatchAppendResponse, SectorBatchLogLengthRequest, SectorBatchLogLengthResponse,
     SectorLogLengthRequest, SectorLogLengthResponse, SectorLogLengthResult, SectorReadLogRequest,
     SectorReadLogResponse, SectorRequest, SectorResponse, ShapeProof, MAX_BATCH_ENTRIES,
-    MAX_BATCH_PAYLOAD_BYTES,
+    MAX_BATCH_PAYLOAD_BYTES, MAX_SHAPE_PROOF_BYTES,
 };
 pub use util::format_bytes;
 pub use writer::{append_signing_bytes, ChannelMode, WriterSignature, APPEND_SIGNING_DOMAIN};

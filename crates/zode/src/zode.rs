@@ -3,8 +3,8 @@ use std::sync::{Arc, RwLock};
 
 use grid_core::ProofSystem;
 use grid_net::{format_zode_id, NetworkEvent, NetworkService, OutboundRequestId, ZodeId};
-use grid_proof::{NoopVerifier, ProofVerifierRegistry};
-use grid_proof_groth16::Groth16ShapeVerifier;
+use grid_proof::ProofVerifierRegistry;
+use grid_proof_stark::StarkShapeVerifier;
 use grid_service::ServiceRegistry;
 use grid_storage::{RocksStorage, SectorStore};
 use serde_json::Value;
@@ -111,7 +111,7 @@ impl Zode {
     ///
     /// Starts the network first to obtain the peer ID, then derives a
     /// unique storage path from the last 6 characters of the Zode ID,
-    /// ensures proof keys exist, opens storage, and begins the event loop.
+    /// opens storage, and begins the event loop.
     pub async fn start(mut config: ZodeConfig) -> Result<Self, ZodeError> {
         let has_keypair = config.network.keypair.is_some();
         let (network, zode_id, keypair_protobuf, topic_strings, effective) =
@@ -135,17 +135,11 @@ impl Zode {
         }
         let data_dir = config.storage.path.clone();
 
-        let vk_dir = data_dir.join("proof_keys");
         let storage_config = config.storage.clone();
-        let vk_dir_clone = vk_dir.clone();
-        let (keys_result, storage_result) = tokio::task::spawn_blocking(move || {
-            let keys = grid_proof_groth16::ensure_keys(&vk_dir_clone);
-            let storage = RocksStorage::open(storage_config);
-            (keys, storage)
-        })
-        .await
-        .map_err(|e| ZodeError::Other(format!("blocking init task panicked: {e}")))?;
-        keys_result?;
+        let storage_result =
+            tokio::task::spawn_blocking(move || RocksStorage::open(storage_config))
+                .await
+                .map_err(|e| ZodeError::Other(format!("blocking init task panicked: {e}")))?;
         let storage = Arc::new(storage_result.map_err(ZodeError::Storage)?);
         info!(path = ?config.storage.path, "storage opened");
 
@@ -158,20 +152,9 @@ impl Zode {
         let peer_ips: Arc<RwLock<HashMap<String, String>>> = Arc::default();
         let peer_last_activity: Arc<RwLock<HashMap<String, u64>>> = Arc::default();
 
+        // STARK shape proofs need no setup and no key files.
         let mut proof_registry = ProofVerifierRegistry::new();
-        proof_registry.register(ProofSystem::None, Arc::new(NoopVerifier));
-
-        if vk_dir.exists() {
-            match Groth16ShapeVerifier::load(&vk_dir) {
-                Ok(verifier) => {
-                    info!(?vk_dir, "loaded Groth16 verifying keys");
-                    proof_registry.register(ProofSystem::Groth16, Arc::new(verifier));
-                }
-                Err(e) => {
-                    warn!(error = %e, "failed to load Groth16 verifying keys");
-                }
-            }
-        }
+        proof_registry.register(ProofSystem::Stark, Arc::new(StarkShapeVerifier::new()?));
         let proof_registry = Arc::new(proof_registry);
 
         let program_rules = crate::config::default_program_rules();

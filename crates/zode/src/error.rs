@@ -16,7 +16,7 @@ pub enum ZodeError {
     Service(#[from] grid_service::ServiceError),
 
     #[error("proof setup error: {0}")]
-    ProofSetup(#[from] grid_proof_groth16::Groth16Error),
+    ProofSetup(#[from] grid_proof_stark::StarkError),
 
     #[error("policy reject: {0}")]
     PolicyReject(String),

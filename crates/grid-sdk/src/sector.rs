@@ -1,10 +1,9 @@
 use grid_core::{
-    FieldSchema, ProgramId, SectorAppendRequest, SectorAppendResponse, SectorId,
-    SectorLogLengthRequest, SectorLogLengthResponse, SectorReadLogRequest, SectorReadLogResponse,
-    SectorRequest, SectorResponse, ShapeProof,
+    ProgramId, SectorAppendRequest, SectorAppendResponse, SectorId, SectorLogLengthRequest,
+    SectorLogLengthResponse, SectorReadLogRequest, SectorReadLogResponse, SectorRequest,
+    SectorResponse, ShapeProof,
 };
 use grid_crypto::{pad_to_bucket, unpad_from_bucket, SectorKey};
-use grid_proof_groth16::Groth16ShapeProver;
 
 use grid_core::{ChannelMode, WriterSignature};
 use grid_crypto::AppendSigner;
@@ -73,21 +72,17 @@ pub fn sector_decrypt(
     Ok(plaintext)
 }
 
-/// Encrypt with Poseidon sponge AND generate a Groth16 shape proof.
+/// Encrypt with the Poseidon2 cipher AND generate a STARK shape proof.
 ///
-/// `plaintext_cbor` should be a signed message already encoded to canonical CBOR.
-/// Returns `(ciphertext, ShapeProof)`.
+/// `plaintext_cbor` is the message encoded to canonical CBOR, at most
+/// 4101 bytes. The cipher pads it itself. Returns `(ciphertext, ShapeProof)`.
 pub fn sector_encrypt_and_prove(
     plaintext_cbor: &[u8],
     sector_key: &SectorKey,
     program_id: &ProgramId,
     sector_id: &SectorId,
-    prover: &Groth16ShapeProver,
-    schema: &FieldSchema,
 ) -> Result<(Vec<u8>, ShapeProof), SdkError> {
-    let padded = pad_to_bucket(plaintext_cbor);
-    prover
-        .encrypt_and_prove(&padded, sector_key, program_id, sector_id, schema)
+    grid_proof_stark::seal_and_prove(plaintext_cbor, sector_key, program_id, sector_id)
         .map_err(SdkError::Proof)
 }
 
@@ -107,32 +102,20 @@ pub fn sector_seal_and_prove(
     sector_key: &SectorKey,
     program_id: &ProgramId,
     sector_id: &SectorId,
-    prover: &Groth16ShapeProver,
-    schema: &FieldSchema,
 ) -> Result<(SectorCiphertext, ShapeProof), SdkError> {
-    let (ciphertext, proof) = sector_encrypt_and_prove(
-        plaintext_cbor,
-        sector_key,
-        program_id,
-        sector_id,
-        prover,
-        schema,
-    )?;
+    let (ciphertext, proof) =
+        sector_encrypt_and_prove(plaintext_cbor, sector_key, program_id, sector_id)?;
     Ok((SectorCiphertext(ciphertext), proof))
 }
 
-/// Decrypt Poseidon sponge ciphertext.
-pub fn sector_decrypt_poseidon(
+/// Decrypt and authenticate a ciphertext made by [`sector_encrypt_and_prove`].
+pub fn sector_open_stark(
     ciphertext: &[u8],
     sector_key: &SectorKey,
     program_id: &ProgramId,
     sector_id: &SectorId,
 ) -> Result<Vec<u8>, SdkError> {
-    let aad = build_sector_aad(program_id, sector_id);
-    let padded = grid_crypto::poseidon_decrypt_sector(ciphertext, sector_key, &aad)
-        .map_err(SdkError::Crypto)?;
-    let plaintext = unpad_from_bucket(&padded).map_err(SdkError::Crypto)?;
-    Ok(plaintext)
+    grid_proof_stark::open(ciphertext, sector_key, program_id, sector_id).map_err(SdkError::Proof)
 }
 
 /// Check an entry's writer signature and that the writer is the message's
@@ -168,7 +151,7 @@ pub fn sector_decrypt_and_verify(
     program_id: &ProgramId,
     sector_id: &SectorId,
 ) -> Result<(ZMessage, SignatureStatus), SdkError> {
-    let plaintext = sector_decrypt_poseidon(ciphertext, sector_key, program_id, sector_id)?;
+    let plaintext = sector_open_stark(ciphertext, sector_key, program_id, sector_id)?;
     let msg = ZMessage::decode_canonical(&plaintext).map_err(SdkError::Core)?;
     let status = verify_writer(
         writer,
@@ -407,17 +390,28 @@ mod tests {
         let alice = key(1);
         let sector_key = SectorKey::generate();
         let plaintext = message(alice.did());
-        let ct = grid_crypto::poseidon_encrypt_sector(
-            &pad_to_bucket(&plaintext),
-            &sector_key,
-            &build_sector_aad(&pid, &sid),
-        )
-        .expect("encrypt");
+        let ct = grid_proof_stark::seal(&plaintext, &sector_key, &pid, &sid).expect("encrypt");
         let writer = grid_crypto::sign_append(&alice, &pid, &sid, ChannelMode::Encrypted, &ct)
             .expect("sign");
         let (msg, status) =
             sector_decrypt_and_verify(&ct, Some(&writer), &sector_key, &pid, &sid).expect("open");
         assert_eq!(status, SignatureStatus::Verified);
         assert_eq!(msg.sender_did, alice.did());
+    }
+
+    #[test]
+    fn sealed_and_proved_entries_open_and_carry_a_stark_proof() {
+        let (pid, sid) = (ProgramId::from([1; 32]), SectorId::from_bytes(vec![2; 32]));
+        let sector_key = SectorKey::generate();
+        let plaintext = message(key(1).did());
+        let (ct, proof) =
+            sector_seal_and_prove(&plaintext, &sector_key, &pid, &sid).expect("proves");
+        assert_eq!(proof.proof_system, grid_core::ProofSystem::Stark);
+        assert_eq!(
+            sector_open_stark(ct.as_bytes(), &sector_key, &pid, &sid).expect("opens"),
+            plaintext
+        );
+        let too_big = vec![0u8; 5000];
+        assert!(sector_seal_and_prove(&too_big, &sector_key, &pid, &sid).is_err());
     }
 }

@@ -2,11 +2,12 @@
 //!
 //! Each entry runs access, size and content checks (see [`super::policy`]),
 //! then reserves quota for the entry plus its encoded writer, and stores the
-//! entry, its shape proof and its writer.
+//! entry, its shape proof metadata and its writer.
 
 use grid_core::{
     ErrorCode, ProgramId, SectorAppendRequest, SectorAppendResponse, SectorAppendResult,
-    SectorBatchAppendEntry, SectorBatchAppendRequest, SectorBatchAppendResponse, WriterSignature,
+    SectorBatchAppendEntry, SectorBatchAppendRequest, SectorBatchAppendResponse, ShapeProof,
+    WriterSignature,
 };
 use grid_storage::SectorStore;
 use tracing::warn;
@@ -133,8 +134,11 @@ impl<S: SectorStore> SectorRequestHandler<S> {
         }
     }
 
-    /// Store the proof and the writer of an entry stored at `index`, and
-    /// count it.
+    /// Store the proof metadata and the writer of an entry stored at
+    /// `index`, and count it.
+    ///
+    /// The proof was verified on ingest; only its metadata is kept, without
+    /// the proof bytes (about 250 KiB for a few KiB of entry).
     pub(super) fn store_extras(
         &self,
         candidate: &AppendCandidate<'_>,
@@ -144,7 +148,11 @@ impl<S: SectorStore> SectorRequestHandler<S> {
         self.metrics.inc_sectors_stored();
         let (pid, sid) = (candidate.program_id, candidate.sector_id);
         if let Some(proof) = candidate.shape_proof {
-            match grid_core::encode_canonical(proof) {
+            let metadata = ShapeProof {
+                proof_bytes: Vec::new(),
+                ..proof.clone()
+            };
+            match grid_core::encode_canonical(&metadata) {
                 Ok(buf) => {
                     if let Err(e) = self.storage.store_proof(pid, sid, index, &buf) {
                         warn!(error = %e, "failed to store shape proof");
