@@ -1,13 +1,16 @@
-//! Sector protocol request handling: policy, limits, quotas and proof
-//! checks in front of [`SectorStore`].
+//! Sector protocol request handling: policy, limits, quotas, writer
+//! signatures and proof checks in front of [`SectorStore`].
 //!
 //! Every request carries a [`RequestOrigin`]. Network peers and RPC
 //! clients are [`RequestOrigin::Remote`]; services running inside this
 //! process are [`RequestOrigin::Local`]. Only local callers may use the
-//! service KV store (see [`kv`]).
+//! service KV store (see [`kv`]), and only local callers may append without
+//! a writer signature (see [`policy`]).
 
+mod append;
 mod gossip;
 mod kv;
+mod policy;
 mod quota;
 #[cfg(test)]
 mod tests;
@@ -16,22 +19,17 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use grid_core::{
-    Cid, ErrorCode, ProgramId, ProofSystem, SectorAppendRequest, SectorAppendResponse,
-    SectorAppendResult, SectorBatchAppendEntry, SectorBatchAppendRequest,
-    SectorBatchAppendResponse, SectorBatchLogLengthRequest, SectorBatchLogLengthResponse, SectorId,
+    ErrorCode, ProgramId, SectorBatchLogLengthRequest, SectorBatchLogLengthResponse, SectorId,
     SectorLogLengthRequest, SectorLogLengthResponse, SectorLogLengthResult, SectorReadLogRequest,
-    SectorReadLogResponse, SectorRequest, SectorResponse, ShapeProof, MAX_BATCH_ENTRIES,
-    MAX_BATCH_PAYLOAD_BYTES,
+    SectorReadLogResponse, SectorRequest, SectorResponse, WriterSignature, MAX_BATCH_ENTRIES,
 };
 use grid_proof::ProofVerifierRegistry;
 use grid_storage::{SectorStore, StorageError};
-use subtle::ConstantTimeEq;
-use tracing::warn;
 
-use crate::config::{SectorFilter, SectorLimitsConfig};
+use crate::config::{ProgramRules, SectorFilter, SectorLimitsConfig};
 use crate::metrics::ZodeMetrics;
 use crate::types::GossipRejectReason;
-use quota::{ProgramQuota, QuotaError};
+use quota::ProgramQuota;
 
 /// Who sent a sector request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,7 +49,7 @@ pub struct SectorRequestHandler<S> {
     sector_filter: SectorFilter,
     metrics: Arc<ZodeMetrics>,
     proof_registry: Arc<ProofVerifierRegistry>,
-    program_proof_config: HashMap<ProgramId, ProofSystem>,
+    program_rules: HashMap<ProgramId, ProgramRules>,
     quota: ProgramQuota,
 }
 
@@ -74,6 +72,8 @@ impl<S: SectorStore + Send + Sync + 'static> grid_rpc::SectorDispatch for RpcSec
 }
 
 impl<S: SectorStore> SectorRequestHandler<S> {
+    /// `program_rules` holds the write rules per program; programs without
+    /// an entry get [`ProgramRules::default`].
     pub(crate) fn new(
         storage: Arc<S>,
         topics: HashSet<ProgramId>,
@@ -81,7 +81,7 @@ impl<S: SectorStore> SectorRequestHandler<S> {
         sector_filter: SectorFilter,
         metrics: Arc<ZodeMetrics>,
         proof_registry: Arc<ProofVerifierRegistry>,
-        program_proof_config: HashMap<ProgramId, ProofSystem>,
+        program_rules: HashMap<ProgramId, ProgramRules>,
     ) -> Self {
         let quota = ProgramQuota::new(limits.max_per_program_bytes);
         Self {
@@ -91,7 +91,7 @@ impl<S: SectorStore> SectorRequestHandler<S> {
             sector_filter,
             metrics,
             proof_registry,
-            program_proof_config,
+            program_rules,
             quota,
         }
     }
@@ -103,11 +103,11 @@ impl<S: SectorStore> SectorRequestHandler<S> {
         origin: RequestOrigin,
     ) -> SectorResponse {
         match req {
-            SectorRequest::Append(r) => SectorResponse::Append(self.handle_append(r)),
+            SectorRequest::Append(r) => SectorResponse::Append(self.handle_append(r, origin)),
             SectorRequest::ReadLog(r) => SectorResponse::ReadLog(self.handle_read_log(r)),
             SectorRequest::LogLength(r) => SectorResponse::LogLength(self.handle_log_length(r)),
             SectorRequest::BatchAppend(r) => {
-                SectorResponse::BatchAppend(self.handle_batch_append(r))
+                SectorResponse::BatchAppend(self.handle_batch_append(r, origin))
             }
             SectorRequest::BatchLogLength(r) => {
                 SectorResponse::BatchLogLength(self.handle_batch_log_length(r))
@@ -126,113 +126,50 @@ impl<S: SectorStore> SectorRequestHandler<S> {
         }
     }
 
-    fn handle_append(&self, req: &SectorAppendRequest) -> SectorAppendResponse {
-        let result = self
-            .check_access(&req.program_id, &req.sector_id)
-            .and_then(|()| self.check_entry_size(req.entry.len()))
-            .and_then(|()| self.verify_proof(&req.program_id, &req.entry, req.shape_proof.as_ref()))
-            .and_then(|()| {
-                self.append_with_quota(
-                    &req.program_id,
-                    &req.sector_id,
-                    &req.entry,
-                    req.shape_proof.as_ref(),
-                )
-            });
-        match result {
-            Ok(index) => SectorAppendResponse {
-                ok: true,
-                index: Some(index),
-                error_code: None,
-            },
-            Err(code) => SectorAppendResponse {
-                ok: false,
-                index: None,
-                error_code: Some(code),
-            },
+    /// Read entries with the writer signature stored for each, so readers
+    /// can verify who wrote them.
+    fn handle_read_log(&self, req: &SectorReadLogRequest) -> SectorReadLogResponse {
+        if let Err(code) = self.check_access(&req.program_id, &req.sector_id) {
+            return read_log_error(code);
+        }
+        let max = (req.max_entries as usize).min(MAX_BATCH_ENTRIES);
+        let indexed = match self.storage.read_log_indexed(
+            &req.program_id,
+            &req.sector_id,
+            req.from_index,
+            max,
+        ) {
+            Ok(indexed) => indexed,
+            Err(e) => return read_log_error(storage_err_to_code(&e)),
+        };
+        let mut entries = Vec::with_capacity(indexed.len());
+        let mut writers = Vec::with_capacity(indexed.len());
+        for (index, entry) in indexed {
+            writers.push(self.load_writer(&req.program_id, &req.sector_id, index));
+            entries.push(serde_bytes::ByteBuf::from(entry));
+        }
+        if writers.iter().all(Option::is_none) {
+            writers.clear();
+        }
+        SectorReadLogResponse {
+            entries,
+            writers,
+            error_code: None,
         }
     }
 
-    /// Reserve quota, append, and store the proof. The reservation is
-    /// released if the append fails.
-    fn append_with_quota(
-        &self,
-        program_id: &ProgramId,
-        sector_id: &SectorId,
-        entry: &[u8],
-        proof: Option<&ShapeProof>,
-    ) -> Result<u64, ErrorCode> {
-        let bytes = entry.len() as u64;
-        self.reserve_quota(program_id, bytes)?;
-        match self.storage.append(program_id, sector_id, entry) {
-            Ok(index) => {
-                self.metrics.inc_sectors_stored();
-                if let Some(proof) = proof {
-                    self.store_proof(program_id, sector_id, index, proof);
-                }
-                Ok(index)
-            }
-            Err(e) => {
-                self.quota.release(program_id, bytes);
-                Err(storage_err_to_code(&e))
-            }
-        }
-    }
-
-    fn reserve_quota(&self, program_id: &ProgramId, bytes: u64) -> Result<(), ErrorCode> {
-        match self.quota.reserve(&*self.storage, program_id, bytes) {
-            Ok(()) => Ok(()),
-            Err(QuotaError::Exceeded { used, max }) => {
-                self.metrics.inc_limit_rejection();
-                tracing::debug!(%program_id, used, max, "program storage quota exceeded");
-                Err(ErrorCode::StorageFull)
-            }
-            Err(QuotaError::Storage(e)) => {
-                warn!(error = %e, "quota usage lookup failed");
-                Err(storage_err_to_code(&e))
-            }
-        }
-    }
-
-    fn store_proof(
+    fn load_writer(
         &self,
         program_id: &ProgramId,
         sector_id: &SectorId,
         index: u64,
-        proof: &ShapeProof,
-    ) {
-        let mut buf = Vec::new();
-        if ciborium::into_writer(proof, &mut buf).is_ok() {
-            if let Err(e) = self.storage.store_proof(program_id, sector_id, index, &buf) {
-                warn!(error = %e, "failed to store shape proof");
-            }
-        }
-    }
-
-    fn handle_read_log(&self, req: &SectorReadLogRequest) -> SectorReadLogResponse {
-        if let Err(code) = self.check_access(&req.program_id, &req.sector_id) {
-            return SectorReadLogResponse {
-                entries: Vec::new(),
-                error_code: Some(code),
-            };
-        }
-        let max = (req.max_entries as usize).min(MAX_BATCH_ENTRIES);
-        match self
+    ) -> Option<WriterSignature> {
+        let bytes = self
             .storage
-            .read_log(&req.program_id, &req.sector_id, req.from_index, max)
-        {
-            Ok(entries) => SectorReadLogResponse {
-                entries: entries
-                    .into_iter()
-                    .map(serde_bytes::ByteBuf::from)
-                    .collect(),
-                error_code: None,
-            },
-            Err(e) => SectorReadLogResponse {
-                entries: Vec::new(),
-                error_code: Some(storage_err_to_code(&e)),
-            },
-        }
+            .get_writer(program_id, sector_id, index)
+            .ok()
+            .flatten()?;
+        grid_core::decode_canonical(&bytes).ok()
     }
 
     fn handle_log_length(&self, req: &SectorLogLengthRequest) -> SectorLogLengthResponse {
@@ -250,51 +187,6 @@ impl<S: SectorStore> SectorRequestHandler<S> {
             Err(e) => SectorLogLengthResponse {
                 length: 0,
                 error_code: Some(storage_err_to_code(&e)),
-            },
-        }
-    }
-
-    fn handle_batch_append(&self, req: &SectorBatchAppendRequest) -> SectorBatchAppendResponse {
-        if let Err(code) = self
-            .check_program(&req.program_id)
-            .and_then(|()| self.check_batch_append_limits(&req.entries))
-        {
-            return SectorBatchAppendResponse {
-                results: reject_all(&req.entries, code),
-            };
-        }
-        let results = req
-            .entries
-            .iter()
-            .map(|e| self.append_one(&req.program_id, e))
-            .collect();
-        SectorBatchAppendResponse { results }
-    }
-
-    fn append_one(&self, pid: &ProgramId, entry: &SectorBatchAppendEntry) -> SectorAppendResult {
-        let result = if self.sector_allowed(&entry.sector_id) {
-            self.verify_proof(pid, &entry.entry, entry.shape_proof.as_ref())
-                .and_then(|()| {
-                    self.append_with_quota(
-                        pid,
-                        &entry.sector_id,
-                        &entry.entry,
-                        entry.shape_proof.as_ref(),
-                    )
-                })
-        } else {
-            Err(ErrorCode::PolicyReject)
-        };
-        match result {
-            Ok(index) => SectorAppendResult {
-                ok: true,
-                index: Some(index),
-                error_code: None,
-            },
-            Err(code) => SectorAppendResult {
-                ok: false,
-                index: None,
-                error_code: Some(code),
             },
         }
     }
@@ -333,68 +225,6 @@ impl<S: SectorStore> SectorRequestHandler<S> {
             results,
             error_code: None,
         }
-    }
-
-    /// Verify the shape proof for a sector append, if required.
-    fn verify_proof(
-        &self,
-        program_id: &ProgramId,
-        entry: &[u8],
-        proof: Option<&ShapeProof>,
-    ) -> Result<(), ErrorCode> {
-        self.verify_proof_detailed(program_id, entry, proof)
-            .map_err(|_| ErrorCode::ProofInvalid)
-    }
-
-    /// Like [`verify_proof`] but returns a specific [`GossipRejectReason`]
-    /// for diagnostics.
-    fn verify_proof_detailed(
-        &self,
-        program_id: &ProgramId,
-        entry: &[u8],
-        proof: Option<&ShapeProof>,
-    ) -> Result<(), GossipRejectReason> {
-        let proof_system = match self.program_proof_config.get(program_id) {
-            Some(ps) => ps,
-            None => return Ok(()),
-        };
-        if *proof_system == ProofSystem::None {
-            return Ok(());
-        }
-
-        let shape_proof = proof.ok_or(GossipRejectReason::ProofMissing)?;
-
-        let actual_ct_hash = grid_crypto::poseidon_ciphertext_hash(entry)
-            .map_err(|_| GossipRejectReason::CiphertextMalformed)?;
-
-        if !bool::from(
-            actual_ct_hash
-                .as_slice()
-                .ct_eq(&shape_proof.ciphertext_hash),
-        ) {
-            return Err(GossipRejectReason::CiphertextHashMismatch);
-        }
-
-        let mut payload_ctx = Vec::with_capacity(68);
-        payload_ctx.extend_from_slice(&shape_proof.ciphertext_hash);
-        payload_ctx.extend_from_slice(&shape_proof.schema_hash);
-        payload_ctx.extend_from_slice(&shape_proof.size_bucket.to_le_bytes());
-
-        let cid = Cid::from_ciphertext(entry);
-        self.proof_registry
-            .verify(
-                &shape_proof.proof_system,
-                &cid,
-                program_id,
-                0,
-                &shape_proof.proof_bytes,
-                Some(&payload_ctx),
-            )
-            .map_err(|e| GossipRejectReason::ProofVerificationFailed {
-                detail: e.to_string(),
-            })?;
-
-        Ok(())
     }
 
     fn check_access(&self, program_id: &ProgramId, sector_id: &SectorId) -> Result<(), ErrorCode> {
@@ -447,31 +277,14 @@ impl<S: SectorStore> SectorRequestHandler<S> {
             Ok(())
         }
     }
-
-    fn check_batch_append_limits(
-        &self,
-        entries: &[SectorBatchAppendEntry],
-    ) -> Result<(), ErrorCode> {
-        if entries.len() > MAX_BATCH_ENTRIES {
-            return Err(ErrorCode::BatchTooLarge);
-        }
-        let total: usize = entries.iter().map(|e| e.entry.len()).sum();
-        if total > MAX_BATCH_PAYLOAD_BYTES {
-            return Err(ErrorCode::BatchTooLarge);
-        }
-        Ok(())
-    }
 }
 
-fn reject_all(entries: &[SectorBatchAppendEntry], code: ErrorCode) -> Vec<SectorAppendResult> {
-    entries
-        .iter()
-        .map(|_| SectorAppendResult {
-            ok: false,
-            index: None,
-            error_code: Some(code),
-        })
-        .collect()
+fn read_log_error(code: ErrorCode) -> SectorReadLogResponse {
+    SectorReadLogResponse {
+        entries: Vec::new(),
+        writers: Vec::new(),
+        error_code: Some(code),
+    }
 }
 
 fn storage_err_to_code(e: &StorageError) -> ErrorCode {

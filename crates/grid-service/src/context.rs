@@ -2,8 +2,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use grid_core::{
-    KvContainsRequest, KvDeleteRequest, KvGetRequest, KvPutRequest, ProgramId, SectorAppendRequest,
-    SectorId, SectorLogLengthRequest, SectorReadLogRequest, SectorRequest, SectorResponse,
+    ChannelMode, KvContainsRequest, KvDeleteRequest, KvGetRequest, KvPutRequest, ProgramId,
+    SectorAppendRequest, SectorId, SectorLogLengthRequest, SectorReadLogRequest, SectorRequest,
+    SectorResponse,
 };
 use grid_rpc::SectorDispatch;
 use hmac::{Hmac, Mac};
@@ -312,6 +313,10 @@ impl ProgramStore {
             sector_id,
             entry: value,
             shape_proof: None,
+            // Service state is stored as plaintext by this node's own
+            // services; in-process (Local) appends need no writer signature.
+            mode: ChannelMode::Public,
+            writer: None,
         });
         let resp = self.sector_dispatch.dispatch(&req);
         match resp {

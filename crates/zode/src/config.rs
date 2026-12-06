@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use grid_core::{ProgramId, SectorId};
+use grid_core::{ChannelMode, FieldSchema, ProgramId, ProofSystem, SectorId};
 use grid_net::NetworkConfig;
 use grid_programs_interlink::InterlinkDescriptor;
 use grid_programs_zid::ZidDescriptor;
@@ -171,4 +171,127 @@ impl Default for ZodeConfig {
             service_configs: HashMap::new(),
         }
     }
+}
+
+/// Who may append to a program's sectors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WritePolicy {
+    /// Any writer with a valid ML-DSA-87 writer signature.
+    Authenticated,
+    /// Only the owner: the sector id must be
+    /// `grid_programs_zid::sector_id_for_owner(writer_did)`. Public entries
+    /// must also be a ZID record whose `owner_did` is the writer.
+    OwnerOnly,
+}
+
+/// The channel modes a program accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AllowedModes {
+    /// Ciphertext under a channel key, with a shape proof when the program
+    /// requires one.
+    pub encrypted: bool,
+    /// Plaintext checked against the program's field schema.
+    pub public: bool,
+}
+
+impl AllowedModes {
+    /// Both modes, chosen per channel.
+    pub const BOTH: Self = Self {
+        encrypted: true,
+        public: true,
+    };
+    /// Encrypted only.
+    pub const ENCRYPTED_ONLY: Self = Self {
+        encrypted: true,
+        public: false,
+    };
+    /// Public only.
+    pub const PUBLIC_ONLY: Self = Self {
+        encrypted: false,
+        public: true,
+    };
+
+    /// Whether `mode` is accepted.
+    pub fn allows(self, mode: ChannelMode) -> bool {
+        match mode {
+            ChannelMode::Encrypted => self.encrypted,
+            ChannelMode::Public => self.public,
+        }
+    }
+}
+
+/// Per-program write rules enforced by the sector handler.
+#[derive(Debug, Clone)]
+pub struct ProgramRules {
+    /// Who may write.
+    pub write_policy: WritePolicy,
+    /// Which channel modes are accepted.
+    pub allowed_modes: AllowedModes,
+    /// Schema that public entries must match, if any.
+    pub schema: Option<FieldSchema>,
+    /// Shape proof required on encrypted entries, if any.
+    pub proof_system: Option<ProofSystem>,
+}
+
+impl Default for ProgramRules {
+    /// Programs without explicit rules: any authenticated writer, both
+    /// modes, no schema and no proof.
+    fn default() -> Self {
+        Self {
+            write_policy: WritePolicy::Authenticated,
+            allowed_modes: AllowedModes::BOTH,
+            schema: None,
+            proof_system: None,
+        }
+    }
+}
+
+/// Write rules for the standard programs.
+///
+/// - ZID v1: owner only, public records checked against the ZID schema.
+/// - ZID v2: owner only, encrypted.
+/// - Interlink v1 and v2: any authenticated writer, mode chosen per
+///   channel; public messages are checked against the Interlink schema and
+///   encrypted v2 messages need a Groth16 shape proof.
+pub fn default_program_rules() -> HashMap<ProgramId, ProgramRules> {
+    let mut rules = HashMap::new();
+    if let Ok(pid) = ZidDescriptor::v1().program_id() {
+        rules.insert(
+            pid,
+            ProgramRules {
+                write_policy: WritePolicy::OwnerOnly,
+                allowed_modes: AllowedModes::PUBLIC_ONLY,
+                schema: Some(ZidDescriptor::field_schema()),
+                proof_system: None,
+            },
+        );
+    }
+    if let Ok(pid) = ZidDescriptor::v2().program_id() {
+        rules.insert(
+            pid,
+            ProgramRules {
+                write_policy: WritePolicy::OwnerOnly,
+                allowed_modes: AllowedModes::ENCRYPTED_ONLY,
+                schema: None,
+                proof_system: None,
+            },
+        );
+    }
+    for (descriptor, proof_system) in [
+        (InterlinkDescriptor::v1(), None),
+        (InterlinkDescriptor::v2(), Some(ProofSystem::Groth16)),
+    ] {
+        if let Ok(pid) = descriptor.program_id() {
+            rules.insert(
+                pid,
+                ProgramRules {
+                    write_policy: WritePolicy::Authenticated,
+                    allowed_modes: AllowedModes::BOTH,
+                    schema: Some(InterlinkDescriptor::field_schema()),
+                    proof_system,
+                },
+            );
+        }
+    }
+    rules
 }
