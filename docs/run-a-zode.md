@@ -14,7 +14,6 @@
 - **Rust** stable toolchain (edition 2021). Install via [rustup](https://rustup.rs/).
 - **C/C++ compiler** — required by the `rocksdb` crate which builds RocksDB from source.
 - **CMake** — required on some platforms for the RocksDB build.
-- **[zid](https://github.com/cypher-asi/zid)** — the PQ-hybrid identity crate. Clone it so that it sits **next to** (sibling of) the `the-grid` directory (see [Running Locally](#running-locally)).
 
 ### Windows
 
@@ -46,25 +45,22 @@ sudo apt install build-essential cmake libxcb-render0-dev libxcb-shape0-dev \
 
 ## Running Locally
 
-Clone both **the-grid** and the **zid** dependency so they sit side-by-side:
-
 ```sh
-git clone https://github.com/cypher-asi/zid
 git clone https://github.com/cypher-asi/the-grid && cd the-grid
 cargo build
 ```
 
-> **Important:** Several workspace crates depend on the `zid` crate via a
-> relative path (`../../../zid`). The final directory layout must look like:
+The [zid](https://github.com/cypher-asi/zid) identity crate is fetched by
+cargo from GitHub, pinned to a commit in `[workspace.dependencies]` in the
+root `Cargo.toml`. To bump it, change that `rev`.
+
+> **Working on zid itself:** to build against a local checkout instead, add
+> this to the root `Cargo.toml` and don't commit it:
 >
+> ```toml
+> [patch."https://github.com/cypher-asi/zid.git"]
+> zid = { path = "../zid" }
 > ```
-> parent-dir/
->   zid/          # ← git clone https://github.com/cypher-asi/zid
->   the-grid/     # ← git clone https://github.com/cypher-asi/the-grid
-> ```
->
-> If the `zid` repo is missing or in the wrong location, `cargo build` will
-> fail with a path-dependency error.
 
 ### Desktop GUI
 
