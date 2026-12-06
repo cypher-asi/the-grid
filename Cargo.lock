@@ -2806,6 +2806,7 @@ dependencies = [
 name = "grid-programs-interlink"
 version = "0.2.0"
 dependencies = [
+ "ciborium",
  "grid-core",
  "grid-programs-zid",
  "serde",
@@ -2836,6 +2837,8 @@ dependencies = [
  "grid-core",
  "serde",
  "serde_bytes",
+ "sha2",
+ "zid",
 ]
 
 [[package]]
@@ -2843,7 +2846,6 @@ name = "grid-proof"
 version = "0.2.0"
 dependencies = [
  "grid-core",
- "grid-crypto",
  "thiserror 2.0.18",
 ]
 

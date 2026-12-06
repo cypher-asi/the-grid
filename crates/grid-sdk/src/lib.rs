@@ -50,6 +50,6 @@ pub use grid_programs_interlink::{InterlinkDescriptor, ZMessage};
 pub use grid_programs_zid::{ZidDescriptor, ZidMessage};
 pub use grid_proof_groth16::Groth16ShapeProver;
 pub use zid::{
-    HybridSignature, IdentityId, IdentitySigningKey, IdentityVerifyingKey, MachineId,
-    MachineKeyCapabilities, MachineKeyPair, MachinePublicKey, ShamirShare,
+    Fingerprint, IdentityId, IdentitySigningKey, IdentityVerifyingKey, MachineId,
+    MachineKeyCapabilities, MachineKeyPair, MachinePublicKey, ShamirShare, Signature,
 };

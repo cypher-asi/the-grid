@@ -89,7 +89,9 @@ impl ServiceGossipHandler for ZephyrGossipHandler {
         let sender_label = sender.as_deref().unwrap_or("unknown");
 
         if topic == self.global_topic {
-            match grid_core::decode_canonical::<ZephyrGlobalMessage>(data) {
+            // Lenient: ZephyrGlobalMessage has `#[serde(default)]` fields that
+            // peers may omit, so the bytes need not re-encode identically.
+            match grid_core::decode_cbor_lenient::<ZephyrGlobalMessage>(data) {
                 Ok(msg) => {
                     debug!(%topic, %sender_label, "received global message");
                     if self.global_message_tx.send(msg).await.is_err() {

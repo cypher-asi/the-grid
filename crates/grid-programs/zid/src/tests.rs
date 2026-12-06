@@ -1,4 +1,6 @@
-use crate::zid::{ZidDescriptor, ZidMessage};
+use crate::zid::{sector_id_for_owner, ZidDescriptor, ZidMessage};
+use ::zid::testkit::derive_identity_signing_key_from_seed;
+use ::zid::IdentityId;
 
 #[test]
 fn zid_program_id_deterministic() {
@@ -30,10 +32,10 @@ fn zid_different_versions_different_ids() {
 #[test]
 fn zid_message_round_trip() {
     let msg = ZidMessage {
-        owner_did: "did:key:z6Mkt...".into(),
+        owner_did: "did:zid:abc".into(),
         display_name: Some("Alice".into()),
+        owner_key: vec![1, 2, 3],
         timestamp_ms: 1700000000000,
-        signature: vec![],
     };
     let bytes = msg.encode_canonical().expect("encode");
     let decoded = ZidMessage::decode_canonical(&bytes).expect("decode");
@@ -48,35 +50,53 @@ fn topic_format() {
     assert_eq!(topic.len(), 5 + 64);
 }
 
-#[test]
-fn zid_message_with_signature_round_trip() {
-    let msg = ZidMessage {
-        owner_did: "did:key:z6Mkt...".into(),
+fn record_for(seed: u8) -> ZidMessage {
+    let key = derive_identity_signing_key_from_seed([seed; 32], IdentityId::new([seed; 16]))
+        .expect("identity key");
+    ZidMessage {
+        owner_did: key.did(),
         display_name: Some("Alice".into()),
-        timestamp_ms: 1700000000000,
-        signature: vec![0xCA, 0xFE],
-    };
-    let bytes = msg.encode_canonical().expect("encode");
-    let decoded = ZidMessage::decode_canonical(&bytes).expect("decode");
-    assert_eq!(msg, decoded);
+        owner_key: key.verifying_key().to_bytes(),
+        timestamp_ms: 1,
+    }
 }
 
 #[test]
-fn zid_signable_bytes_deterministic() {
-    let msg = ZidMessage {
-        owner_did: "did:key:z6Mkt...".into(),
-        display_name: Some("Bob".into()),
-        timestamp_ms: 1700000000000,
-        signature: vec![1, 2, 3],
-    };
-    let sb1 = msg.signable_bytes().expect("signable_bytes 1");
-    let sb2 = msg.signable_bytes().expect("signable_bytes 2");
-    assert_eq!(sb1, sb2);
+fn verify_owner_accepts_the_matching_key() {
+    record_for(1).verify_owner().expect("owner");
 }
 
 #[test]
-fn zid_field_schema_has_signature_field() {
-    let schema = ZidDescriptor::field_schema();
-    let has_sig = schema.fields.iter().any(|f| f.key == "signature");
-    assert!(has_sig, "ZID field schema must contain a 'signature' field");
+fn verify_owner_rejects_another_key_bad_key_and_bad_did() {
+    let mut other = record_for(1);
+    other.owner_key = record_for(2).owner_key;
+    assert!(other.verify_owner().is_err());
+    let mut bad_key = record_for(1);
+    bad_key.owner_key.truncate(10);
+    assert!(bad_key.verify_owner().is_err());
+    let mut bad_did = record_for(1);
+    bad_did.owner_did = "did:key:z6Mk".into();
+    assert!(bad_did.verify_owner().is_err());
+}
+
+#[test]
+fn record_fits_in_a_4k_bucket_and_matches_the_schema() {
+    let bytes = record_for(1).encode_canonical().expect("encode");
+    assert!(bytes.len() + 4 <= 4096, "record is {} bytes", bytes.len());
+    ZidDescriptor::field_schema()
+        .fields
+        .iter()
+        .for_each(|f| assert!(f.key != "signature"));
+}
+
+#[test]
+fn owner_sector_is_per_did() {
+    assert_ne!(
+        sector_id_for_owner("did:zid:a"),
+        sector_id_for_owner("did:zid:b")
+    );
+    assert_eq!(
+        sector_id_for_owner("did:zid:a"),
+        sector_id_for_owner("did:zid:a")
+    );
 }
