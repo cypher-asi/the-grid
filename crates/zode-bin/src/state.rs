@@ -6,7 +6,13 @@ use grid_core::{ProgramId, SectorId};
 use grid_crypto::SectorKey;
 use grid_programs_interlink::interlink::ChannelId;
 use grid_service::ServiceId;
+use zeroize::Zeroize;
 use zode::ZodeStatus;
+
+use crate::vault::root_key::{
+    derive_machine_key, export_shares, root_identity, MachineKeySpec, SHARE_THRESHOLD,
+};
+use crate::vault::{new_password_buffer, PasswordBuffer, VaultPlaintext};
 
 pub(crate) const MAX_LOG_ENTRIES: usize = 500;
 
@@ -114,6 +120,11 @@ pub(crate) enum AppPhase {
 }
 
 pub(crate) struct IdentityState {
+    /// The identity root key for this session; the vault stores it as is.
+    /// Zeroized on drop.
+    pub root_key: Option<zid::NeuralKey>,
+    /// Shamir shares of the export view only: split from `root_key` on
+    /// demand, never persisted, and cleared when the view is hidden.
     pub shares: Vec<zid::ShamirShare>,
     pub threshold: usize,
     pub identity_id: [u8; 16],
@@ -126,18 +137,19 @@ pub(crate) struct IdentityState {
     pub machine_keys: Vec<DerivedMachineKey>,
     pub error: Option<String>,
     pub pending_save: bool,
-    pub save_password: String,
+    pub save_password: PasswordBuffer,
     pub save_profile_name: String,
     pub save_status: Option<String>,
     pub setup_step: u8,
-    pub setup_password_confirm: String,
+    pub setup_password_confirm: PasswordBuffer,
 }
 
 impl Default for IdentityState {
     fn default() -> Self {
         Self {
+            root_key: None,
             shares: Vec::new(),
-            threshold: 3,
+            threshold: SHARE_THRESHOLD,
             identity_id: [0u8; 16],
             verifying_key: None,
             did: None,
@@ -148,12 +160,86 @@ impl Default for IdentityState {
             machine_keys: Vec::new(),
             error: None,
             pending_save: false,
-            save_password: String::new(),
+            save_password: new_password_buffer(),
             save_profile_name: String::from("Default"),
             save_status: None,
             setup_step: 0,
-            setup_password_confirm: String::new(),
+            setup_password_confirm: new_password_buffer(),
         }
+    }
+}
+
+impl IdentityState {
+    pub fn has_identity(&self) -> bool {
+        self.root_key.is_some()
+    }
+
+    /// Split the root key into a fresh set of shares and show them.
+    pub fn export_shares(&mut self) {
+        let Some(root) = self.root_key.as_ref() else {
+            self.error = Some("No identity to export.".into());
+            return;
+        };
+        match export_shares(root) {
+            Ok(shares) => {
+                self.shares = shares;
+                self.show_shares = true;
+                self.error = None;
+            }
+            Err(e) => self.error = Some(format!("Export failed: {e}")),
+        }
+    }
+
+    /// Hide the export view and drop its shares (they zeroize on drop).
+    pub fn hide_shares(&mut self) {
+        self.shares.clear();
+        self.show_shares = false;
+    }
+
+    /// Restore the session identity from an unlocked vault: the root key,
+    /// the identity DID and the stored machine key, all derived from the
+    /// root key.
+    pub fn load_from_vault(&mut self, plaintext: &VaultPlaintext) -> Result<(), String> {
+        let root = zid::NeuralKey::from_bytes(plaintext.root_key);
+        let identity = root_identity(&root, plaintext.identity_id)?;
+        let spec = MachineKeySpec {
+            identity_id: plaintext.identity_id,
+            machine_id: plaintext.machine_id,
+            epoch: plaintext.epoch,
+            capabilities: zid::MachineKeyCapabilities::from_bits_truncate(plaintext.capabilities),
+        };
+        let machine_key = derive_machine_key(&root, spec);
+
+        self.root_key = Some(root);
+        self.identity_id = plaintext.identity_id;
+        self.verifying_key = Some(identity.verifying_key);
+        self.did = Some(identity.did);
+        self.machine_keys.push(machine_key?);
+        Ok(())
+    }
+
+    /// The vault plaintext for the session identity and `mk`, or `None`
+    /// without an identity.
+    pub fn vault_plaintext(
+        &self,
+        mk: &DerivedMachineKey,
+        libp2p_keypair: Vec<u8>,
+    ) -> Option<VaultPlaintext> {
+        let root = self.root_key.as_ref()?;
+        Some(VaultPlaintext {
+            root_key: *root.as_bytes(),
+            identity_id: self.identity_id,
+            machine_id: mk.machine_id,
+            epoch: mk.epoch,
+            capabilities: mk.capabilities.bits(),
+            libp2p_keypair,
+        })
+    }
+
+    /// Wipe typed recovery shares.
+    pub fn clear_recovery_inputs(&mut self) {
+        self.recovery_inputs.zeroize();
+        self.recovery_input.zeroize();
     }
 }
 

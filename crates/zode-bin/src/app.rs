@@ -3,6 +3,7 @@ use std::sync::Arc;
 use eframe::egui;
 use tokio::runtime::Runtime;
 use tokio::sync::Mutex;
+use zeroize::Zeroize;
 use zode::{LogEvent, Zode};
 
 use crate::components::tokens::{font_size, spacing};
@@ -13,6 +14,7 @@ use crate::components::{
 use crate::profile::{self, ProfileMeta};
 use crate::settings::Settings;
 use crate::state::{AppPhase, AppState, DetailSelection, SettingsSection, Tab, MAX_LOG_ENTRIES};
+use crate::vault::{new_password_buffer, PasswordBuffer, SessionVaultKey};
 
 pub(crate) struct ZodeApp {
     pub rt: Runtime,
@@ -32,7 +34,7 @@ pub(crate) struct ZodeApp {
     icon_texture: Option<egui::TextureHandle>,
     pub phase: AppPhase,
     pub profiles: Vec<ProfileMeta>,
-    pub unlock_password: String,
+    pub unlock_password: PasswordBuffer,
     pub unlock_error: Option<String>,
     /// One-shot flag: when set, the next render of the unlock screen
     /// requests focus on the password input. Set on app start and on
@@ -46,7 +48,9 @@ pub(crate) struct ZodeApp {
     pub log_level_filter: Option<zode::LogLevel>,
     pub log_service_filter: Option<String>,
     pub active_profile_id: Option<String>,
-    pub session_password: Option<String>,
+    /// Vault key derived at unlock or profile creation; re-saves the vault
+    /// without keeping the password.
+    pub session_vault_key: Option<SessionVaultKey>,
     pub settings_section: SettingsSection,
     pub detail_selection: Option<DetailSelection>,
     pub detail_closing: bool,
@@ -136,7 +140,7 @@ impl ZodeApp {
             icon_texture: None,
             phase: phase.clone(),
             profiles,
-            unlock_password: String::new(),
+            unlock_password: new_password_buffer(),
             unlock_error: None,
             unlock_focus_pending: true,
             confirm_delete_profile: None,
@@ -146,7 +150,7 @@ impl ZodeApp {
             log_level_filter: None,
             log_service_filter: None,
             active_profile_id: None,
-            session_password: None,
+            session_vault_key: None,
             settings_section: SettingsSection::General,
             detail_selection: None,
             detail_closing: false,
@@ -236,120 +240,64 @@ impl ZodeApp {
 
     pub(crate) fn attempt_unlock(&mut self, profile_id: &str) {
         let base = profile::base_dir();
-        match profile::unlock_profile(&base, profile_id, &self.unlock_password) {
-            Ok(mut plaintext) => {
-                self.unlock_error = None;
-                self.active_profile_id = Some(profile_id.to_string());
-                self.session_password = Some(self.unlock_password.clone());
-                self.unlock_password.clear();
-
-                if let Ok(settings_path) = profile::settings_path_for_profile(&base, profile_id) {
-                    self.settings = Settings::load_from(&settings_path);
-                }
-
-                let shares: Vec<zid::ShamirShare> = plaintext
-                    .shares
-                    .iter()
-                    .filter_map(|h| zid::ShamirShare::from_hex(h).ok())
-                    .collect();
-                self.identity_state.shares = shares;
-                self.identity_state.identity_id = plaintext.identity_id;
-
-                // Migrate pre-fix profiles that were saved with an empty
-                // `libp2p_keypair`: synthesise a fresh keypair, seal it
-                // back into the vault, and use it for this boot. After
-                // the write-back the peer id is stable across all future
-                // restarts. Decoding errors on a non-empty field are
-                // also treated as "regenerate" so a corrupted blob does
-                // not permanently lock the user out of a stable peer id.
-                let libp2p_keypair =
-                    match grid_net::Keypair::from_protobuf_encoding(&plaintext.libp2p_keypair) {
-                        Ok(kp) => Some(kp),
-                        Err(_) => match Self::ensure_persisted_libp2p_keypair(
-                            &base,
-                            profile_id,
-                            self.session_password.as_deref().unwrap_or_default(),
-                            &mut plaintext,
-                        ) {
-                            Ok(kp) => Some(kp),
-                            Err(e) => {
-                                tracing::warn!(
-                                "failed to persist libp2p keypair for profile {profile_id}: {e}"
-                            );
-                                None
-                            }
-                        },
-                    };
-
-                let caps = zid::MachineKeyCapabilities::from_bits_truncate(plaintext.capabilities);
-                let mk_result = std::thread::Builder::new()
-                    .name("vault-derive".into())
-                    .stack_size(8 * 1024 * 1024)
-                    .spawn({
-                        let shares = self.identity_state.shares.clone();
-                        let identity_id = plaintext.identity_id;
-                        let machine_id = plaintext.machine_id;
-                        let epoch = plaintext.epoch;
-                        move || {
-                            zid::derive_machine_keypair_from_shares(
-                                &shares,
-                                zid::IdentityId::new(identity_id),
-                                zid::MachineId::new(machine_id),
-                                epoch,
-                                caps,
-                            )
-                        }
-                    })
-                    .map_err(|e| format!("spawn derive thread: {e}"))
-                    .and_then(|h| h.join().map_err(|_| "derive thread panicked".to_string()));
-
-                let mk_result = match mk_result {
-                    Ok(inner) => inner.ok(),
-                    Err(e) => {
-                        tracing::warn!("vault key derivation thread failed: {e}");
-                        None
-                    }
-                };
-
-                if let Some(kp) = mk_result {
-                    let pk = kp.public_key();
-                    let did = pk.did();
-                    self.identity_state.did = Some(did.clone());
-                    self.identity_state
-                        .machine_keys
-                        .push(crate::state::DerivedMachineKey {
-                            machine_id: plaintext.machine_id,
-                            epoch: plaintext.epoch,
-                            capabilities: caps,
-                            did,
-                            public_key: pk,
-                            keypair: std::sync::Arc::new(kp),
-                        });
-                }
-
-                if let Ok(data_dir) = profile::data_dir_for_profile(&base, profile_id) {
-                    self.settings.data_dir = data_dir.to_string_lossy().to_string();
-                }
-
-                if self.zode.is_some() {
-                    self.phase = AppPhase::Running;
-                } else {
-                    if let Some(kp) = libp2p_keypair {
-                        self.boot_zode_with_keypair(Some(kp));
-                    } else {
-                        self.boot_zode();
-                    }
-                    self.phase = AppPhase::Revealing;
-                    self.reveal_start = None;
-                }
-            }
+        let result = profile::unlock_profile(&base, profile_id, &self.unlock_password);
+        // The session keeps the derived vault key, never the password.
+        self.unlock_password.zeroize();
+        let (mut plaintext, vault_key) = match result {
+            Ok(opened) => opened,
             Err(e) => {
                 self.unlock_error = Some(e.to_string());
                 self.phase = AppPhase::Unlock {
                     profile_id: profile_id.to_string(),
                 };
                 self.unlock_focus_pending = true;
+                return;
             }
+        };
+        self.unlock_error = None;
+        self.active_profile_id = Some(profile_id.to_string());
+
+        if let Ok(settings_path) = profile::settings_path_for_profile(&base, profile_id) {
+            self.settings = Settings::load_from(&settings_path);
+        }
+
+        // Profiles saved with an empty or unparseable `libp2p_keypair` get a
+        // fresh keypair sealed back into the vault, so the peer id is stable
+        // from then on and a corrupted blob does not lock the user out of a
+        // stable peer id.
+        let libp2p_keypair =
+            match grid_net::Keypair::from_protobuf_encoding(&plaintext.libp2p_keypair) {
+                Ok(kp) => Some(kp),
+                Err(_) => Self::ensure_persisted_libp2p_keypair(
+                    &base,
+                    profile_id,
+                    &vault_key,
+                    &mut plaintext,
+                )
+                .map_err(|e| {
+                    tracing::warn!("failed to persist libp2p keypair for profile {profile_id}: {e}")
+                })
+                .ok(),
+            };
+        self.session_vault_key = Some(vault_key);
+
+        if let Err(e) = self.identity_state.load_from_vault(&plaintext) {
+            tracing::warn!("vault key derivation failed for profile {profile_id}: {e}");
+        }
+
+        if let Ok(data_dir) = profile::data_dir_for_profile(&base, profile_id) {
+            self.settings.data_dir = data_dir.to_string_lossy().to_string();
+        }
+
+        if self.zode.is_some() {
+            self.phase = AppPhase::Running;
+        } else {
+            match libp2p_keypair {
+                Some(kp) => self.boot_zode_with_keypair(Some(kp)),
+                None => self.boot_zode(),
+            }
+            self.phase = AppPhase::Revealing;
+            self.reveal_start = None;
         }
     }
 
@@ -369,7 +317,7 @@ impl ZodeApp {
     fn ensure_persisted_libp2p_keypair(
         base: &std::path::Path,
         profile_id: &str,
-        password: &str,
+        vault_key: &SessionVaultKey,
         plaintext: &mut crate::vault::VaultPlaintext,
     ) -> Result<grid_net::Keypair, String> {
         let kp = grid_net::Keypair::generate_ed25519();
@@ -377,7 +325,7 @@ impl ZodeApp {
             .to_protobuf_encoding()
             .map_err(|e| format!("encode keypair: {e}"))?;
         plaintext.libp2p_keypair = bytes;
-        profile::update_vault(base, profile_id, plaintext, password)
+        profile::update_vault(base, profile_id, plaintext, vault_key)
             .map_err(|e| format!("update vault: {e}"))?;
         tracing::info!(
             profile_id = %profile_id,
@@ -678,7 +626,7 @@ impl ZodeApp {
         }
         self.profiles.retain(|p| p.id != profile_id);
         self.confirm_delete_profile = None;
-        self.unlock_password.clear();
+        self.unlock_password.zeroize();
         self.unlock_error = None;
 
         self.phase = if self.profiles.is_empty() {
@@ -697,10 +645,10 @@ impl ZodeApp {
     pub(crate) fn lock_session(&mut self) {
         self.stop_zode();
 
-        self.unlock_password.clear();
+        self.unlock_password.zeroize();
         self.unlock_error = None;
         self.confirm_delete_profile = None;
-        self.session_password = None;
+        self.session_vault_key = None;
         self.identity_state = Default::default();
         self.tab = Tab::Status;
 
@@ -1328,7 +1276,7 @@ impl ZodeApp {
 
                     if self.profiles.len() > 1 {
                         if link_button(ui, "Back to profiles") {
-                            self.unlock_password.clear();
+                            self.unlock_password.zeroize();
                             self.unlock_error = None;
                             self.phase = AppPhase::ProfileSelect;
                         }

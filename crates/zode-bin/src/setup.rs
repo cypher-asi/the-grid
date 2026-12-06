@@ -1,4 +1,5 @@
 use eframe::egui;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::app::ZodeApp;
 use crate::components::tokens::spacing;
@@ -11,7 +12,6 @@ use crate::helpers::shorten_id;
 use crate::identity;
 use crate::profile;
 use crate::state::AppPhase;
-use crate::vault::VaultPlaintext;
 
 impl ZodeApp {
     pub(crate) fn render_setup_screen(&mut self, ctx: &egui::Context) {
@@ -87,8 +87,7 @@ impl ZodeApp {
             ui.add_space(spacing::MD);
             if action_button(ui, "Cancel") {
                 self.identity_state.recovery_mode = false;
-                self.identity_state.recovery_inputs.clear();
-                self.identity_state.recovery_input.clear();
+                self.identity_state.clear_recovery_inputs();
                 self.identity_state.error = None;
             }
         });
@@ -109,7 +108,7 @@ impl ZodeApp {
                     if ghost_button(ui, egui_phosphor::regular::ARROW_LEFT, "Back") {
                         self.identity_state.setup_step = 0;
                         self.identity_state.error = None;
-                        self.identity_state.show_shares = false;
+                        self.identity_state.hide_shares();
                     }
                 });
 
@@ -120,7 +119,10 @@ impl ZodeApp {
                 );
                 ui.scope_builder(egui::UiBuilder::new().max_rect(warn_rect), |ui| {
                     ui.vertical_centered(|ui| {
-                        warn_label(ui, "Back up your Neural Key shards before continuing.");
+                        warn_label(
+                            ui,
+                            "Export and back up your Neural Key shards before continuing.",
+                        );
                     });
                 });
 
@@ -134,36 +136,7 @@ impl ZodeApp {
                     }
 
                     ui.add_space(spacing::SM);
-                    for share in &self.identity_state.shares {
-                        let hex = share.to_hex();
-                        let visible_len = hex.len().min(24);
-                        let truncated = format!("{}...", &hex[..visible_len]);
-                        let masked = "*".repeat(visible_len) + "...";
-                        let display = format!(
-                            "Shard {}: {}",
-                            share.index(),
-                            if self.identity_state.show_shares {
-                                &truncated
-                            } else {
-                                &masked
-                            },
-                        );
-                        centered_row(ui, &format!("share_{}", share.index()), |ui| {
-                            ui.monospace(egui::RichText::new(display).weak());
-                            crate::components::copy_button(ui, &hex);
-                        });
-                    }
-                    ui.add_space(spacing::SM);
-                    if link_button(
-                        ui,
-                        if self.identity_state.show_shares {
-                            "Hide Shards"
-                        } else {
-                            "Show Shards"
-                        },
-                    ) {
-                        self.identity_state.show_shares = !self.identity_state.show_shares;
-                    }
+                    self.render_setup_share_export(ui);
 
                     ui.add_space(spacing::XL);
 
@@ -218,29 +191,63 @@ impl ZodeApp {
         }
     }
 
-    fn do_setup_create_profile(&mut self) {
-        let password = self.identity_state.save_password.clone();
-        if password.is_empty() {
-            self.identity_state.error = Some("Password is required.".into());
+    /// Shards are split from the root key only when the user exports them,
+    /// and dropped again when hidden.
+    fn render_setup_share_export(&mut self, ui: &mut egui::Ui) {
+        if !self.identity_state.show_shares {
+            if link_button(ui, "Export Shards") {
+                self.identity_state.export_shares();
+            }
             return;
         }
-        if password != self.identity_state.setup_password_confirm {
-            self.identity_state.error = Some("Passwords do not match.".into());
+        hint_label(ui, identity::EXPORT_WARNING);
+        ui.add_space(spacing::SM);
+        for share in &self.identity_state.shares {
+            let hex = Zeroizing::new(share.to_hex());
+            let display = format!(
+                "Shard {}: {}...",
+                share.index(),
+                hex.get(..24).unwrap_or(&hex)
+            );
+            centered_row(ui, &format!("share_{}", share.index()), |ui| {
+                ui.monospace(egui::RichText::new(display).weak());
+                crate::components::copy_button(ui, &hex);
+            });
+        }
+        ui.add_space(spacing::SM);
+        if link_button(ui, "Hide Shards") {
+            self.identity_state.hide_shares();
+        }
+    }
+
+    /// Check the setup form. On a password problem both password fields
+    /// are wiped.
+    fn validate_setup_form(&mut self) -> Result<(), String> {
+        if self.identity_state.save_profile_name.is_empty() {
+            return Err("Profile name is required.".into());
+        }
+        let state = &mut self.identity_state;
+        let problem = if state.save_password.is_empty() {
+            Some("Password is required.")
+        } else if *state.save_password != *state.setup_password_confirm {
+            Some("Passwords do not match.")
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            state.save_password.zeroize();
+            state.setup_password_confirm.zeroize();
+            return Err(problem.into());
+        }
+        Ok(())
+    }
+
+    fn do_setup_create_profile(&mut self) {
+        if let Err(e) = self.validate_setup_form() {
+            self.identity_state.error = Some(e);
             return;
         }
         let name = self.identity_state.save_profile_name.clone();
-        if name.is_empty() {
-            self.identity_state.error = Some("Profile name is required.".into());
-            return;
-        }
-
-        let mk = match self.identity_state.machine_keys.last() {
-            Some(mk) => mk,
-            None => {
-                self.identity_state.error = Some("No machine key derived.".into());
-                return;
-            }
-        };
 
         // Generate the libp2p keypair up-front and seal it inside the
         // vault so the Zode's peer id is stable across restarts. Without
@@ -258,45 +265,48 @@ impl ZodeApp {
         };
         let libp2p_peer_id = grid_net::format_zode_id(&libp2p_keypair.public().to_peer_id());
 
-        let plaintext = VaultPlaintext {
-            shares: self
-                .identity_state
-                .shares
-                .iter()
-                .map(|s| s.to_hex())
-                .collect(),
-            identity_id: self.identity_state.identity_id,
-            machine_id: mk.machine_id,
-            epoch: mk.epoch,
-            capabilities: mk.capabilities.bits(),
-            libp2p_keypair: libp2p_keypair_bytes,
+        let Some(mk) = self.identity_state.machine_keys.last() else {
+            self.identity_state.error = Some("No machine key derived.".into());
+            return;
+        };
+
+        let Some(plaintext) = self
+            .identity_state
+            .vault_plaintext(mk, libp2p_keypair_bytes)
+        else {
+            self.identity_state.error = Some("No identity to save.".into());
+            return;
         };
 
         let did = self.identity_state.did.clone().unwrap_or_default();
         let base = profile::base_dir();
 
-        match profile::create_profile(
+        let result = profile::create_profile(
             &base,
             profile::CreateProfileParams {
                 name,
                 peer_id: libp2p_peer_id,
                 did,
                 plaintext,
-                password: password.clone(),
             },
-        ) {
-            Ok(meta) => {
+            &self.identity_state.save_password,
+        );
+        // The session keeps the derived vault key, never the password.
+        self.identity_state.save_password.zeroize();
+        self.identity_state.setup_password_confirm.zeroize();
+
+        match result {
+            Ok((meta, vault_key)) => {
                 let profile_id = meta.id.clone();
                 self.active_profile_id = Some(profile_id.clone());
-                self.session_password = Some(password);
+                self.session_vault_key = Some(vault_key);
                 self.profiles.push(meta);
 
                 if let Ok(data_dir) = profile::data_dir_for_profile(&base, &profile_id) {
                     self.settings.data_dir = data_dir.to_string_lossy().to_string();
                 }
 
-                self.identity_state.save_password.clear();
-                self.identity_state.setup_password_confirm.clear();
+                self.identity_state.hide_shares();
                 self.identity_state.pending_save = false;
                 self.identity_state.error = None;
                 self.identity_state.save_status = None;

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::vault::{self, VaultPlaintext};
+use crate::vault::{self, SessionVaultKey, VaultPlaintext};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct ProfileMeta {
@@ -90,13 +90,15 @@ pub(crate) struct CreateProfileParams {
     pub peer_id: String,
     pub did: String,
     pub plaintext: VaultPlaintext,
-    pub password: String,
 }
 
+/// Create a profile whose vault is sealed under `password`. Returns the
+/// profile and the session key that re-saves the vault without the password.
 pub(crate) fn create_profile(
     base: &Path,
     params: CreateProfileParams,
-) -> Result<ProfileMeta, ProfileError> {
+    password: &str,
+) -> Result<(ProfileMeta, SessionVaultKey), ProfileError> {
     let id = format!("{:016x}", {
         use std::time::{SystemTime, UNIX_EPOCH};
         SystemTime::now()
@@ -110,7 +112,7 @@ pub(crate) fn create_profile(
     std::fs::create_dir_all(data_dir_for_profile(base, &id)?)
         .map_err(|e| ProfileError::Io(e.to_string()))?;
 
-    let vault = vault::encrypt_vault(&params.plaintext, &params.password)
+    let (vault, vault_key) = vault::encrypt_vault(&params.plaintext, password)
         .map_err(|e| ProfileError::Vault(e.to_string()))?;
     vault::save_vault(&vault_path(base, &id)?, &vault)
         .map_err(|e| ProfileError::Vault(e.to_string()))?;
@@ -132,26 +134,29 @@ pub(crate) fn create_profile(
     manifest.profiles.push(meta.clone());
     save_manifest(base, &manifest)?;
 
-    Ok(meta)
+    Ok((meta, vault_key))
 }
 
+/// Open the profile's vault. Returns the plaintext and the session key.
 pub(crate) fn unlock_profile(
     base: &Path,
     profile_id: &str,
     password: &str,
-) -> Result<VaultPlaintext, ProfileError> {
+) -> Result<(VaultPlaintext, SessionVaultKey), ProfileError> {
     let vp = vault_path(base, profile_id)?;
     let vault = vault::load_vault(&vp).map_err(|e| ProfileError::Vault(e.to_string()))?;
     vault::decrypt_vault(&vault, password).map_err(|e| ProfileError::Vault(e.to_string()))
 }
 
+/// Re-seal the profile's vault with the session key and a fresh nonce.
 pub(crate) fn update_vault(
     base: &Path,
     profile_id: &str,
     plaintext: &VaultPlaintext,
-    password: &str,
+    vault_key: &SessionVaultKey,
 ) -> Result<(), ProfileError> {
-    let vault = vault::encrypt_vault(plaintext, password)
+    let vault = vault_key
+        .seal(plaintext)
         .map_err(|e| ProfileError::Vault(e.to_string()))?;
     vault::save_vault(&vault_path(base, profile_id)?, &vault)
         .map_err(|e| ProfileError::Vault(e.to_string()))
@@ -221,17 +226,16 @@ mod tests {
             peer_id: "12D3KooWTest".into(),
             did: "did:grid:test".into(),
             plaintext: VaultPlaintext {
-                shares: vec!["s1".into()],
+                root_key: [9u8; 32],
                 identity_id: [0u8; 16],
                 machine_id: [0u8; 16],
                 epoch: 1,
                 capabilities: 0,
                 libp2p_keypair: vec![0u8; 32],
             },
-            password: "pass".into(),
         };
 
-        let meta = create_profile(base, params).unwrap();
+        let (meta, _vault_key) = create_profile(base, params, "pass").unwrap();
         assert_eq!(meta.name, "Alice");
 
         let profiles = list_profiles(base);
