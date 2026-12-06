@@ -10,7 +10,9 @@ use crate::components::{
     error_label, failed_icon, info_grid, kv_row, section, std_button, text_input, verified_icon,
 };
 use crate::helpers::{day_index, format_day_label, format_timestamp_ms, shorten_zid};
-use crate::state::{DisplayMessage, InterlinkUpdate, SignatureStatus};
+use super::actions::mode_label;
+use super::state::{InterlinkUpdate, KeyState, NOT_A_MEMBER};
+use crate::state::{DisplayMessage, SignatureStatus};
 
 pub(crate) fn render_interlink(app: &mut ZodeApp, ui: &mut egui::Ui) {
     if app
@@ -20,33 +22,61 @@ pub(crate) fn render_interlink(app: &mut ZodeApp, ui: &mut egui::Ui) {
     {
         app.init_interlink();
     }
+    app.drain_key_updates();
+    app.drain_send_results();
     render_interlink_header(app, ui);
     drain_interlink_updates(app);
     render_interlink_messages(app, ui);
     render_interlink_compose(app, ui);
 }
 
-fn render_interlink_header(app: &ZodeApp, ui: &mut egui::Ui) {
-    let Some(il) = app.interlink_state.as_ref() else {
-        return;
-    };
-
+fn render_interlink_header(app: &mut ZodeApp, ui: &mut egui::Ui) {
+    let Some(il) = app.interlink_state.as_mut() else { return };
+    let mut open = None;
+    let (mut create, mut join, mut add) = (false, false, false);
     section(ui, "INTERLINK", |ui| {
-        if let Some(ref channel_id) = il.channel_id {
-            let ch_display = String::from_utf8_lossy(channel_id.as_bytes()).to_string();
-
-            info_grid(ui, "interlink_info_grid", |ui| {
-                kv_row(ui, "Channel", &ch_display);
-                kv_row(ui, "Mode", "public channel");
-                kv_row(ui, "Messages", &format!("{}", il.messages.len()));
-                kv_row(ui, "Protocol", "/grid/sector/2.0.0");
-            });
+        ui.horizontal_wrapped(|ui| {
+            for (index, entry) in il.list.channels.iter().enumerate() {
+                let selected = il.session.as_ref().is_some_and(|s| s.index == index);
+                let label = format!("{} ({})", entry.name, mode_label(entry.mode.channel_mode()));
+                if ui.selectable_label(selected, label).clicked() { open = Some(index); }
+            }
+        });
+        ui.checkbox(&mut il.forms.show_new, "Create or join a channel");
+        if il.forms.show_new {
+            ui.add(egui::TextEdit::singleline(&mut il.forms.name).hint_text("Channel name"));
+            ui.checkbox(&mut il.forms.encrypted, "Encrypted");
+            if il.forms.encrypted {
+                ui.add(egui::TextEdit::singleline(&mut il.forms.creator_did).hint_text("Creator DID (optional when joining)"));
+            }
+            ui.horizontal(|ui| { create = std_button(ui, "Create"); join = std_button(ui, "Join"); });
         }
+        if let Some(session) = &il.session {
+            info_grid(ui, "interlink_info_grid", |ui| {
+                kv_row(ui, "Mode", mode_label(session.mode));
+                kv_row(ui, "Messages", &session.messages.len().to_string());
+            });
+            match &session.key_state {
+                KeyState::Searching => { ui.label("Looking for the channel key…"); }
+                KeyState::NotAMember => error_label(ui, NOT_A_MEMBER),
+                KeyState::Error(e) => error_label(ui, e),
+                _ => {}
+            }
+        }
+        if let Some(id) = &il.identity {
+            if std_button(ui, "Copy my public key") { ui.ctx().copy_text(id.public_key_hex.clone()); }
+        }
+        if il.is_creator() {
+            ui.add(egui::TextEdit::singleline(&mut il.forms.member_hex).hint_text("Member public key (hex)"));
+            add = std_button(ui, "Add member");
+        }
+        if let Some(notice) = &il.forms.notice { ui.label(notice); }
     });
-
-    if let Some(ref err) = il.error {
-        error_label(ui, err);
-    }
+    if let Some(err) = &il.error { error_label(ui, err); }
+    if let Some(index) = open { app.open_channel(index); }
+    if create { app.create_channel(); }
+    if join { app.join_channel(); }
+    if add { app.add_member(); }
 }
 
 fn drain_interlink_updates(app: &mut ZodeApp) {
@@ -54,10 +84,12 @@ fn drain_interlink_updates(app: &mut ZodeApp) {
         return;
     };
 
+    let state = il;
+    let Some(il) = state.session.as_mut() else { return };
     if let Some(ref mut rx) = il.update_rx {
         while let Ok(upd) = rx.try_recv() {
             if upd.error.is_some() {
-                il.error = upd.error;
+                state.error = upd.error;
             }
             for msg in upd.new_messages {
                 let h = msg.dedup_hash();
@@ -94,6 +126,8 @@ fn render_interlink_messages(app: &mut ZodeApp, ui: &mut egui::Ui) {
     let Some(il) = app.interlink_state.as_mut() else {
         return;
     };
+    let Some(il) = il.session.as_mut() else { return };
+    if il.codec().is_none() { return; }
     let should_scroll = il.scroll_to_bottom;
     il.scroll_to_bottom = false;
     let has_more_history = il.earliest_loaded_index > 0;
@@ -107,7 +141,7 @@ fn render_interlink_messages(app: &mut ZodeApp, ui: &mut egui::Ui) {
         .auto_shrink([false, false])
         .stick_to_bottom(true)
         .show(ui, |ui| {
-            let Some(il) = app.interlink_state.as_ref() else {
+            let Some(il) = app.interlink_state.as_ref().and_then(|state| state.session.as_ref()) else {
                 return;
             };
 
@@ -170,22 +204,22 @@ fn do_load_history(app: &mut ZodeApp) {
     let Some(il) = app.interlink_state.as_mut() else {
         return;
     };
-    let (Some(ref program_id), Some(ref sector_id)) = (&il.program_id, &il.sector_id) else {
-        return;
-    };
+    let Some(identity) = &il.identity else { return };
+    let Some(il) = il.session.as_mut() else { return };
+    let Some(codec) = il.codec() else { return };
+    let pid = identity.program_id;
+    let sid = il.sector_id.clone();
 
     let before = il.earliest_loaded_index;
     if before == 0 || il.history_rx.is_some() {
         return;
     }
 
-    let pid = *program_id;
-    let sid = sector_id.clone();
     let (hist_tx, hist_rx) = tokio::sync::mpsc::channel::<InterlinkUpdate>(1);
     il.history_rx = Some(hist_rx);
 
     std::thread::spawn(move || {
-        let (msgs, new_earliest) = load_older_messages(&storage, &pid, &sid, before);
+        let (msgs, new_earliest) = load_older_messages(&storage, &codec, &pid, &sid, before);
         let _ = hist_tx.blocking_send(InterlinkUpdate {
             new_messages: msgs,
             error: None,
