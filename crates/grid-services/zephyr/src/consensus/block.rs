@@ -1,6 +1,8 @@
 use grid_programs_zephyr::{Block, BlockHeader, EpochId, Nullifier, SpendTransaction, ZoneId};
 use sha2::{Digest, Sha256};
 
+use crate::crypto::{sign_proposal, ConsensusSigner, SignError};
+
 /// Parameters for building a new block.
 pub struct BlockParams {
     pub zone_id: ZoneId,
@@ -11,15 +13,17 @@ pub struct BlockParams {
     pub proposer_id: [u8; 32],
 }
 
-/// Construct a block from a set of verified spends.
+/// Construct a block from a set of verified spends and sign it.
 ///
 /// The block hash is `SHA-256(canonical(BlockHeader))`. Since `parent_hash`
-/// is embedded in the header, the hash inherently chains blocks.
+/// is embedded in the header, the hash inherently chains blocks. The
+/// proposer signs `PROPOSAL_DOMAIN || block_hash` and the block carries the
+/// proposer's verifying key.
 pub fn build_block(
     params: BlockParams,
     spends: Vec<SpendTransaction>,
-    sign_fn: impl FnOnce(&[u8]) -> Vec<u8>,
-) -> Block {
+    signer: &(impl ConsensusSigner + ?Sized),
+) -> Result<Block, SignError> {
     let nullifiers: Vec<Nullifier> = spends.iter().map(|s| s.nullifier.clone()).collect();
     let transactions_root = compute_transactions_root(&nullifiers);
 
@@ -34,14 +38,15 @@ pub fn build_block(
     };
 
     let block_hash = compute_block_hash(&header);
-    let proposer_sig = sign_fn(&block_hash);
+    let signed = sign_proposal(signer, &block_hash)?;
 
-    Block {
+    Ok(Block {
         header,
         transactions: spends,
         block_hash,
-        proposer_sig,
-    }
+        proposer_pk: signed.public_key,
+        proposer_sig: signed.signature,
+    })
 }
 
 /// `block_hash = SHA-256(canonical(BlockHeader))`
@@ -121,13 +126,16 @@ mod tests {
             timestamp_ms: 1_000,
             proposer_id: [0xAA; 32],
         };
-        let block = build_block(params, spends, |hash| hash.to_vec());
+        let signer = z2z::LocalSigner::from_seed(&[1; 32]);
+        let block = build_block(params, spends, &signer).unwrap();
         assert_eq!(block.transactions.len(), 2);
         assert_eq!(block.header.proposer_id, [0xAA; 32]);
     }
 
     #[test]
     fn build_block_signs_block_hash() {
+        let signer = z2z::LocalSigner::from_seed(&[2; 32]);
+        let proposer_id = *signer.node_id().as_bytes();
         let spends = vec![dummy_spend(1)];
         let params = BlockParams {
             zone_id: 0,
@@ -135,9 +143,20 @@ mod tests {
             height: 0,
             parent_hash: [0; 32],
             timestamp_ms: 1_000,
-            proposer_id: [0xBB; 32],
+            proposer_id,
         };
-        let block = build_block(params, spends, |hash| hash.to_vec());
-        assert_eq!(block.proposer_sig, block.block_hash.to_vec());
+        let block = build_block(params, spends, &signer).unwrap();
+        assert!(crate::crypto::verify_proposal_sig(
+            &block.block_hash,
+            &block.proposer_pk,
+            &block.proposer_sig,
+            &proposer_id,
+        ));
+        assert!(!crate::crypto::verify_vote_sig(
+            &block.block_hash,
+            &block.proposer_pk,
+            &block.proposer_sig,
+            &proposer_id,
+        ));
     }
 }

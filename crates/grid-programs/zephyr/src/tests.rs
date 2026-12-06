@@ -110,6 +110,7 @@ fn block_cbor_round_trip() {
         },
         transactions: vec![],
         block_hash: [2; 32],
+        proposer_pk: vec![6; 2592],
         proposer_sig: vec![4, 5],
     };
     let bytes = grid_core::encode_canonical(&block).unwrap();
@@ -127,12 +128,36 @@ fn finality_certificate_cbor_round_trip() {
         block_hash: [0xCC; 32],
         signatures: vec![CertSignature {
             validator_id: [0xDD; 32],
+            public_key: vec![0xAB; 2592],
             signature: vec![0xEE, 0xFF],
         }],
     };
     let bytes = grid_core::encode_canonical(&cert).unwrap();
     let decoded: FinalityCertificate = grid_core::decode_canonical(&bytes).unwrap();
     assert_eq!(cert, decoded);
+}
+
+#[test]
+fn vote_cbor_round_trip() {
+    let vote = BlockVote {
+        zone_id: 3,
+        epoch: 7,
+        block_hash: [0x11; 32],
+        voter_id: [0x22; 32],
+        voter_pk: vec![0x33; 2592],
+        signature: vec![0x44; 4627],
+    };
+    let msg = ZephyrConsensusMessage::Vote(vote);
+    let bytes = grid_core::encode_canonical(&msg).unwrap();
+    let decoded: ZephyrConsensusMessage = grid_core::decode_canonical(&bytes).unwrap();
+    assert_eq!(msg, decoded);
+}
+
+#[test]
+fn signing_domains_are_distinct() {
+    assert_eq!(PROPOSAL_DOMAIN, b"zephyr:v1:proposal");
+    assert_eq!(VOTE_DOMAIN, b"zephyr:v1:vote");
+    assert_ne!(PROPOSAL_DOMAIN, VOTE_DOMAIN);
 }
 
 #[test]
@@ -195,7 +220,6 @@ fn global_message_cbor_round_trip() {
 fn validator_info_cbor_round_trip() {
     let info = ValidatorInfo {
         validator_id: [1; 32],
-        pubkey: [2; 32],
         p2p_endpoint: "/ip4/127.0.0.1/tcp/4001".to_owned(),
     };
     let bytes = grid_core::encode_canonical(&info).unwrap();

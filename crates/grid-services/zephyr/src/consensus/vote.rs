@@ -80,6 +80,7 @@ impl CertificateBuilder {
                 .iter()
                 .map(|v| CertSignature {
                     validator_id: v.voter_id,
+                    public_key: v.voter_pk.clone(),
                     signature: v.signature.clone(),
                 })
                 .collect();
@@ -144,6 +145,7 @@ mod tests {
             epoch: 1,
             block_hash,
             voter_id,
+            voter_pk: vec![voter_byte],
             signature: vec![voter_byte],
         }
     }

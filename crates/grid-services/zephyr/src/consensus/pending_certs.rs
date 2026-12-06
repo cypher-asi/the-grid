@@ -98,33 +98,11 @@ impl PendingCertBuffer {
 mod tests {
     use super::*;
     use crate::config::ZephyrConfig;
+    use crate::consensus::harness::{make_committee, make_signers};
     use crate::consensus::leader::leader_for_round;
-    use ed25519_dalek::{Signer, SigningKey};
-    use grid_programs_zephyr::{CertSignature, FinalityCertificate, ValidatorInfo};
-
-    fn make_keys(n: usize) -> Vec<SigningKey> {
-        (0..n)
-            .map(|i| {
-                let mut seed = [0u8; 32];
-                seed[0] = i as u8;
-                SigningKey::from_bytes(&seed)
-            })
-            .collect()
-    }
-
-    fn make_committee_from_keys(keys: &[SigningKey]) -> Vec<ValidatorInfo> {
-        keys.iter()
-            .enumerate()
-            .map(|(i, sk)| {
-                let pk = sk.verifying_key().to_bytes();
-                ValidatorInfo {
-                    validator_id: pk,
-                    pubkey: pk,
-                    p2p_endpoint: format!("/ip4/127.0.0.1/tcp/{}", 4000 + i),
-                }
-            })
-            .collect()
-    }
+    use crate::crypto::sign_vote;
+    use grid_programs_zephyr::{CertSignature, FinalityCertificate};
+    use z2z::LocalSigner;
 
     fn test_config() -> ZephyrConfig {
         ZephyrConfig {
@@ -159,7 +137,7 @@ mod tests {
         height: u64,
         parent: [u8; 32],
         block: [u8; 32],
-        keys: &[SigningKey],
+        keys: &[LocalSigner],
         signer_indices: &[usize],
     ) -> FinalityCertificate {
         FinalityCertificate {
@@ -170,9 +148,13 @@ mod tests {
             parent_hash: parent,
             signatures: signer_indices
                 .iter()
-                .map(|&i| CertSignature {
-                    validator_id: keys[i].verifying_key().to_bytes(),
-                    signature: keys[i].sign(&block).to_bytes().to_vec(),
+                .map(|&i| {
+                    let signed = sign_vote(&keys[i], &block).unwrap();
+                    CertSignature {
+                        validator_id: *keys[i].node_id().as_bytes(),
+                        public_key: signed.public_key,
+                        signature: signed.signature,
+                    }
                 })
                 .collect(),
         }
@@ -197,8 +179,8 @@ mod tests {
 
     #[test]
     fn drain_applicable_chains_certs() {
-        let keys = make_keys(3);
-        let committee = make_committee_from_keys(&keys);
+        let keys = make_signers(3);
+        let committee = make_committee(&keys);
         let leader_id = leader_for_round(&committee, 0, 0).validator_id;
         let mut eng = ZoneConsensus::new(0, 0, committee, leader_id, [0xAA; 32], test_config(), 0);
 

@@ -6,9 +6,11 @@
 //! verification, and the write policy needs the verified writer.
 //!
 //! Remote appends (network, RPC) and all gossip must carry a writer
-//! signature. In-process services ([`RequestOrigin::Local`]) may omit it
-//! until the node itself holds an ML-DSA key (Phase 4); a writer they do
-//! attach is still verified.
+//! signature. A [`RequestOrigin::Local`] append may omit it: services
+//! append through `LocalSectorDispatch`, which signs with the node key, so
+//! this exception is kept for tests that drive the handler directly and
+//! for owner-only programs, where the owner must sign. A writer a local
+//! append does attach is still verified.
 
 use grid_core::ChannelMode;
 use grid_core::{

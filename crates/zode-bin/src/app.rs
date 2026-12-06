@@ -174,40 +174,24 @@ impl ZodeApp {
         self.settings_file_path().with_file_name("peer_cache.json")
     }
 
-    /// Merge previously cached peers into a network config's bootstrap list.
-    /// Sanitizes historical addresses to remove duplicate `/p2p/` segments.
+    /// Merge previously cached peers (z2z addresses) into a network config's
+    /// bootstrap list. Invalid entries are logged and skipped.
     fn merge_peer_cache(&self, config: &mut zode::ZodeConfig) {
         let path = self.peer_cache_path();
         let cached = crate::settings::load_peer_cache(&path);
         let total = cached.len();
-        let mut parsed = 0usize;
-        let mut failed = 0usize;
-        for s in &cached {
-            let stripped = grid_net::strip_zx_multiaddr(s);
-            match stripped.parse::<grid_net::Multiaddr>() {
-                Ok(addr) => {
-                    let sanitized = grid_net::sanitize_dial_addr(&addr);
-                    parsed += 1;
-                    if !config.network.bootstrap_peers.contains(&sanitized) {
-                        config.network.bootstrap_peers.push(sanitized);
-                    }
-                }
-                Err(e) => {
-                    failed += 1;
-                    tracing::warn!(
-                        raw = %s,
-                        error = %e,
-                        "peer cache entry failed to parse"
-                    );
-                }
+        let parsed_addrs = crate::settings::parse_addrs(&cached, "peer cache");
+        let parsed = parsed_addrs.len();
+        for addr in parsed_addrs {
+            if !config.network.bootstrap.contains(&addr) {
+                config.network.bootstrap.push(addr);
             }
         }
         tracing::info!(
             path = %path.display(),
             total,
             parsed,
-            failed,
-            bootstrap_total = config.network.bootstrap_peers.len(),
+            bootstrap_total = config.network.bootstrap.len(),
             "peer cache merged"
         );
     }
@@ -237,12 +221,10 @@ impl ZodeApp {
             .clone()
     }
 
-    pub(crate) fn boot_zode_with_keypair(&mut self, keypair: Option<grid_net::Keypair>) {
+    pub(crate) fn boot_zode_with_key(&mut self, key: Option<grid_net::NodeKey>) {
         let config = match self.settings.build_config() {
             Ok(mut c) => {
-                if let Some(kp) = keypair {
-                    c.network = c.network.with_keypair(kp);
-                }
+                c.network.key = key;
                 self.merge_peer_cache(&mut c);
                 c
             }
@@ -287,14 +269,15 @@ impl ZodeApp {
     }
 
     pub fn boot_zode(&mut self) {
-        // Preserve the keypair from the running node so the identity
+        // Preserve the node key of the running node so the identity
         // survives a restart triggered from settings.
-        let keypair = self
-            .zode
-            .as_ref()
-            .and_then(|z| grid_net::Keypair::from_protobuf_encoding(z.keypair_protobuf()).ok());
+        let key = self.zode.as_ref().and_then(|z| {
+            crate::vault::keys::node_key_from_seed(z.node_key().seed())
+                .map_err(|e| tracing::warn!("failed to rebuild node key: {e}"))
+                .ok()
+        });
 
-        self.boot_zode_with_keypair(keypair);
+        self.boot_zode_with_key(key);
     }
 
     fn spawn_status_poller(
@@ -331,7 +314,7 @@ impl ZodeApp {
                     _ = stop_rx.recv() => return,
                     _ = tokio::time::sleep(PERSIST_INTERVAL) => {}
                 }
-                let addrs = bg_zode.peer_multiaddrs().await;
+                let addrs = bg_zode.peer_addrs().await;
                 if addrs.is_empty() {
                     tracing::debug!("peer cache tick: no peers to persist");
                     continue;
@@ -409,11 +392,6 @@ impl ZodeApp {
                                     LogEvent::PeerDisconnected(id) => {
                                         state.peer_events.push_back(
                                             crate::state::PeerEvent::Disconnected(id.clone()),
-                                        );
-                                    }
-                                    LogEvent::PeerDiscovered(id) => {
-                                        state.peer_events.push_back(
-                                            crate::state::PeerEvent::Discovered(id.clone()),
                                         );
                                     }
                                     _ => {}
@@ -503,7 +481,7 @@ impl ZodeApp {
         }
 
         if let Some(ref zode) = self.zode {
-            let addrs = self.rt.block_on(zode.peer_multiaddrs());
+            let addrs = self.rt.block_on(zode.peer_addrs());
             let sample: Vec<_> = addrs.iter().take(5).collect();
             tracing::info!(
                 count = addrs.len(),
@@ -615,9 +593,6 @@ impl ZodeApp {
                 }
                 crate::state::PeerEvent::Disconnected(id) => {
                     self.visualization.on_peer_disconnected(id);
-                }
-                crate::state::PeerEvent::Discovered(id) => {
-                    self.visualization.on_peer_discovered(id);
                 }
             }
         }

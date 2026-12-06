@@ -224,7 +224,7 @@ mod tests {
             machine_id: [0u8; 16],
             epoch: 1,
             capabilities: 0,
-            libp2p_keypair: vec![0u8; 32],
+            node_key_seed: [7u8; 32],
         };
         let cheap = vault::KdfParams {
             m_cost_kib: 8,
@@ -235,7 +235,7 @@ mod tests {
             vault::encrypt_vault_with_params(&plaintext, "pass", cheap).unwrap();
         let params = CreateProfileParams {
             name: "Alice".into(),
-            peer_id: "12D3KooWTest".into(),
+            peer_id: "ZxTest".into(),
             did: "did:grid:test".into(),
             sealed_vault,
         };

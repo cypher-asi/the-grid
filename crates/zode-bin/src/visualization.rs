@@ -28,7 +28,6 @@ pub(crate) struct GraphNode {
     pub(crate) vel: egui::Vec2,
     pub(crate) is_local: bool,
     pub(crate) connected: bool,
-    pub(crate) discovered: bool,
     pub(crate) ip_addr: Option<String>,
     pub(crate) location: Option<String>,
     pub(crate) last_heartbeat: Option<std::time::Instant>,
@@ -97,9 +96,7 @@ impl NetworkVisualization {
             if let Some(&i) = self.index.get(&id) {
                 if self.nodes[i].connected {
                     self.nodes[i].connected = false;
-                    if !self.nodes[i].discovered {
-                        self.remove_node(&id);
-                    }
+                    self.remove_node(&id);
                 }
             }
         }
@@ -114,11 +111,8 @@ impl NetworkVisualization {
     }
 
     pub fn on_peer_disconnected(&mut self, id: &str) {
-        if let Some(&i) = self.index.get(id) {
-            self.nodes[i].connected = false;
-            if !self.nodes[i].discovered {
-                self.remove_node(id);
-            }
+        if self.index.contains_key(id) {
+            self.remove_node(id);
         }
         if let Some(ref sel) = self.selected {
             if sel == id && !self.index.contains_key(id) {
@@ -126,11 +120,6 @@ impl NetworkVisualization {
             }
         }
         self.rebuild_edges();
-    }
-
-    pub fn on_peer_discovered(&mut self, id: &str) {
-        let i = self.ensure_node(id, false);
-        self.nodes[i].discovered = true;
     }
 
     fn ensure_node(&mut self, id: &str, is_local: bool) -> usize {
@@ -152,7 +141,6 @@ impl NetworkVisualization {
             vel: egui::Vec2::ZERO,
             is_local,
             connected: false,
-            discovered: false,
             ip_addr: None,
             location: None,
             last_heartbeat: None,

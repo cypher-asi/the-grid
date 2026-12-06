@@ -92,7 +92,8 @@ pub struct ZodeConfig {
     pub sector_limits: SectorLimitsConfig,
     /// Per-sector filter (default: accept all).
     pub sector_filter: SectorFilter,
-    /// Network (libp2p) configuration.
+    /// Network (z2z) configuration. The Zode installs its own gossip
+    /// policy in front of any `gossip_policy` set here.
     pub network: NetworkConfig,
     /// JSON-RPC HTTP server configuration.
     pub rpc: RpcConfig,

@@ -63,29 +63,20 @@ impl ZodeApp {
         self.identity_state.identity_id = plaintext.identity_id;
         self.identity_state.shares.clear();
 
-        // Migrate profiles saved with an empty or unparseable
-        // `libp2p_keypair`: synthesise a fresh keypair, seal it back into
-        // the vault, and use it for this boot so the peer id is stable.
-        let libp2p_keypair =
-            match grid_net::Keypair::from_protobuf_encoding(&plaintext.libp2p_keypair) {
-                Ok(kp) => Some(kp),
-                Err(_) => {
-                    match ensure_persisted_libp2p_keypair(
-                        &base,
-                        profile_id,
-                        &vault_key,
-                        &mut plaintext,
-                    ) {
-                        Ok(kp) => Some(kp),
-                        Err(e) => {
-                            tracing::warn!(
-                                "failed to persist libp2p keypair for profile {profile_id}: {e}"
-                            );
-                            None
-                        }
-                    }
-                }
-            };
+        // Rebuild the node key from the vault. Profiles whose node key seed
+        // was never set get a fresh key, sealed back into the vault and
+        // used for this boot so the Zode id is stable.
+        let node_key = match plaintext.node_key_seed() {
+            Some(seed) => super::keys::node_key_from_seed(seed),
+            None => ensure_persisted_node_key(&base, profile_id, &vault_key, &mut plaintext),
+        };
+        let node_key = match node_key {
+            Ok(key) => Some(key),
+            Err(e) => {
+                tracing::warn!("failed to load node key for profile {profile_id}: {e}");
+                None
+            }
+        };
 
         let root_key = Arc::new(NeuralKey::from_bytes(plaintext.root_key));
         let caps = MachineKeyCapabilities::from_bits_truncate(plaintext.capabilities);
@@ -117,8 +108,8 @@ impl ZodeApp {
         if self.zode.is_some() {
             self.phase = AppPhase::Running;
         } else {
-            if let Some(kp) = libp2p_keypair {
-                self.boot_zode_with_keypair(Some(kp));
+            if let Some(key) = node_key {
+                self.boot_zode_with_key(Some(key));
             } else {
                 self.boot_zode();
             }
@@ -128,25 +119,22 @@ impl ZodeApp {
     }
 }
 
-/// One-shot migration: synthesise a fresh libp2p keypair, re-seal it into
-/// the vault with the session key, and return it for this boot. Errors are
-/// returned so the caller can log and fall back to a random keypair.
-fn ensure_persisted_libp2p_keypair(
+/// One-shot migration: generate a fresh node key, re-seal its seed into the
+/// vault with the session key, and return it for this boot. Errors are
+/// returned so the caller can log and fall back to a random key.
+fn ensure_persisted_node_key(
     base: &Path,
     profile_id: &str,
     vault_key: &super::SessionVaultKey,
     plaintext: &mut VaultPlaintext,
-) -> Result<grid_net::Keypair, String> {
-    let kp = grid_net::Keypair::generate_ed25519();
-    let bytes = kp
-        .to_protobuf_encoding()
-        .map_err(|e| format!("encode keypair: {e}"))?;
-    plaintext.libp2p_keypair = bytes;
+) -> Result<grid_net::NodeKey, String> {
+    let key = super::keys::generate_node_key()?;
+    plaintext.node_key_seed = *key.seed();
     profile::update_vault(base, profile_id, plaintext, vault_key)
         .map_err(|e| format!("update vault: {e}"))?;
     tracing::info!(
         profile_id = %profile_id,
-        "persisted freshly-generated libp2p keypair into vault"
+        "persisted freshly-generated node key into vault"
     );
-    Ok(kp)
+    Ok(key)
 }

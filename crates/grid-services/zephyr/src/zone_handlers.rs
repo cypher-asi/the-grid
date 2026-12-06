@@ -100,8 +100,8 @@ impl ZoneTaskState {
         let Some(ref mut eng) = self.engine else {
             return;
         };
-        let identity = &self.identity;
-        if let Some(action) = eng.vote_on_proposal(&proposal, |data| identity.sign(data)) {
+        let identity = self.identity.as_ref();
+        if let Some(action) = eng.vote_on_proposal(&proposal, identity) {
             eng.reset_timeout();
             let _ = eng.take_fork_recovery_used();
             self.publish_and_self_certify(action);
@@ -422,8 +422,8 @@ impl ZoneTaskState {
             height = proposal.header.height,
             "retrying buffered proposal after cert catch-up"
         );
-        let identity = &self.identity;
-        if let Some(action) = eng.vote_on_proposal(&proposal, |data| identity.sign(data)) {
+        let identity = self.identity.as_ref();
+        if let Some(action) = eng.vote_on_proposal(&proposal, identity) {
             eng.reset_timeout();
             let _ = eng.take_fork_recovery_used();
             self.publish_and_self_certify(action);

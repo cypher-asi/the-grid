@@ -280,11 +280,6 @@ impl ZephyrValidatorDescriptor {
                     optional: false,
                 },
                 FieldDef {
-                    key: "pubkey".into(),
-                    value_type: CborType::ByteString,
-                    optional: false,
-                },
-                FieldDef {
                     key: "p2p_endpoint".into(),
                     value_type: CborType::TextString,
                     optional: false,

@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use grid_net::{Keypair, Multiaddr, ZodeId};
+use grid_net::{Addr, NodeKey};
 use grid_programs_zephyr::ValidatorInfo;
 use tokio::runtime::Runtime;
 use tokio::sync::Mutex;
@@ -13,6 +14,9 @@ use crate::state::{
     AggregatedLogEntry, AppState, LogLevel, NetworkPreset, NetworkSnapshot, NodeState,
 };
 
+/// Loopback listen address for local nodes; the OS picks the port.
+const LOCAL_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+
 pub(crate) struct ManagedNode {
     pub zode: Arc<Zode>,
     #[allow(dead_code)]
@@ -22,10 +26,13 @@ pub(crate) struct ManagedNode {
 
 /// Launch all nodes for the given preset asynchronously.
 ///
-/// Starts the first node to obtain a bootstrap address, then spawns all
-/// remaining nodes concurrently via [`tokio::task::JoinSet`].  After
-/// every node is up, a concurrent full-mesh dial ensures direct
-/// connectivity between every pair.
+/// Each node gets a fresh ML-DSA-87 [`NodeKey`]; its 32-byte node id is its
+/// Zephyr validator id. Starts the first node to obtain a bootstrap
+/// address, then spawns all remaining nodes concurrently via
+/// [`tokio::task::JoinSet`]. After every node is up, a concurrent full-mesh
+/// dial ensures direct connectivity between every pair.
+///
+/// Returns an empty list when nothing could be started.
 pub(crate) async fn launch_network(
     preset: NetworkPreset,
     max_block_size: usize,
@@ -36,20 +43,25 @@ pub(crate) async fn launch_network(
     let total_zones = preset.zones();
     let committee_size = preset.committee_size();
 
-    let keypairs: Vec<Keypair> = (0..validator_count)
-        .map(|_| Keypair::generate_ed25519())
-        .collect();
+    let keys: Vec<NodeKey> = match (0..validator_count)
+        .map(|_| NodeKey::generate())
+        .collect::<Result<_, _>>()
+    {
+        Ok(keys) => keys,
+        Err(e) => {
+            error!(error = %e, "failed to generate node keys");
+            return Vec::new();
+        }
+    };
+    let Some(first_key) = keys.first() else {
+        return Vec::new();
+    };
 
-    let validators: Vec<ValidatorInfo> = keypairs
+    let validators: Vec<ValidatorInfo> = keys
         .iter()
-        .map(|kp: &Keypair| {
-            let ed_pk = kp.public().try_into_ed25519().expect("keypair is ed25519");
-            let vid: [u8; 32] = ed_pk.to_bytes();
-            ValidatorInfo {
-                validator_id: vid,
-                pubkey: vid,
-                p2p_endpoint: String::new(),
-            }
+        .map(|key| ValidatorInfo {
+            validator_id: *key.node_id().as_bytes(),
+            p2p_endpoint: String::new(),
         })
         .collect();
 
@@ -68,25 +80,24 @@ pub(crate) async fn launch_network(
         skip_proof_verification: true,
     };
 
-    let zephyr_json = serde_json::to_value(&zephyr_config).expect("ZephyrConfig always serializes");
+    let zephyr_json = match serde_json::to_value(&zephyr_config) {
+        Ok(json) => json,
+        Err(e) => {
+            error!(error = %e, "failed to serialize the Zephyr config");
+            return Vec::new();
+        }
+    };
 
     let base_dir = std::env::temp_dir().join("zephyr-orchestrator");
     let _ = std::fs::remove_dir_all(&base_dir);
     let _ = std::fs::create_dir_all(&base_dir);
 
     let mut managed_nodes: Vec<ManagedNode> = Vec::with_capacity(validator_count);
-    let mut addr_by_node: HashMap<usize, (String, ZodeId)> = HashMap::new();
+    let mut addr_by_node: HashMap<usize, Addr> = HashMap::new();
 
     // ── Phase 1: start the first node to get a bootstrap address ──────
-    if let Some((zode, addr)) = start_node(0, &keypairs[0], &zephyr_json, &base_dir, &[]).await {
-        let peer_id = keypairs[0].public().to_peer_id();
-        if let Some(ref a) = addr {
-            let full_addr = format!("{a}/p2p/{peer_id}");
-            info!(node = 0, addr = %full_addr, "node listen address captured");
-            addr_by_node.insert(0, (full_addr, peer_id));
-        } else {
-            warn!(node = 0, "could not capture listen address");
-        }
+    if let Some((zode, addr)) = start_node(0, first_key, &zephyr_json, &base_dir, &[]).await {
+        record_addr(&mut addr_by_node, 0, addr);
         managed_nodes.push(ManagedNode {
             zode,
             validator_id: validators[0].validator_id,
@@ -96,27 +107,24 @@ pub(crate) async fn launch_network(
 
     // ── Phase 2: start remaining nodes concurrently ───────────────────
     if validator_count > 1 {
-        let bootstrap: Vec<String> = addr_by_node
-            .values()
-            .map(|(addr, _)| addr.clone())
-            .collect();
+        let bootstrap: Vec<Addr> = addr_by_node.values().cloned().collect();
         let mut set = tokio::task::JoinSet::new();
 
-        for i in 1..validator_count {
-            let kp = keypairs[i].clone();
+        for (i, key) in keys.iter().enumerate().skip(1) {
+            let key = key.clone();
             let vid = validators[i].validator_id;
             let zj = zephyr_json.clone();
             let bd = base_dir.clone();
             let boot = bootstrap.clone();
 
             set.spawn(async move {
-                start_node(i, &kp, &zj, &bd, &boot)
+                start_node(i, &key, &zj, &bd, &boot)
                     .await
                     .map(|(zode, addr)| (i, vid, zode, addr))
             });
         }
 
-        let mut batch: Vec<(usize, [u8; 32], Arc<Zode>, Option<String>)> = Vec::new();
+        let mut batch: Vec<(usize, [u8; 32], Arc<Zode>, Option<Addr>)> = Vec::new();
         while let Some(res) = set.join_next().await {
             if let Ok(Some(tuple)) = res {
                 batch.push(tuple);
@@ -125,14 +133,7 @@ pub(crate) async fn launch_network(
         batch.sort_by_key(|(i, ..)| *i);
 
         for (i, vid, zode, addr) in batch {
-            let peer_id = keypairs[i].public().to_peer_id();
-            if let Some(ref a) = addr {
-                let full_addr = format!("{a}/p2p/{peer_id}");
-                info!(node = i, addr = %full_addr, "node listen address captured");
-                addr_by_node.insert(i, (full_addr, peer_id));
-            } else {
-                warn!(node = i, "could not capture listen address");
-            }
+            record_addr(&mut addr_by_node, i, addr);
             managed_nodes.push(ManagedNode {
                 zode,
                 validator_id: vid,
@@ -143,20 +144,14 @@ pub(crate) async fn launch_network(
 
     // ── Phase 3: concurrent full-mesh dial ────────────────────────────
     {
-        let local_peer_ids: HashMap<usize, ZodeId> = managed_nodes
-            .iter()
-            .map(|mn| (mn.node_id, keypairs[mn.node_id].public().to_peer_id()))
-            .collect();
-
         let mut dial_set = tokio::task::JoinSet::new();
         for mn in &managed_nodes {
             let zode = Arc::clone(&mn.zode);
             let src = mn.node_id;
-            let src_peer_id = local_peer_ids[&src];
-            let targets: Vec<Multiaddr> = addr_by_node
+            let targets: Vec<Addr> = addr_by_node
                 .iter()
-                .filter(|(_, (_, pid))| *pid != src_peer_id)
-                .filter_map(|(_, (a, _))| a.parse::<Multiaddr>().ok())
+                .filter(|(node, _)| **node != src)
+                .map(|(_, addr)| addr.clone())
                 .collect();
 
             dial_set.spawn(async move {
@@ -185,36 +180,33 @@ pub(crate) async fn launch_network(
     managed_nodes
 }
 
-/// Start a single node and capture its listen address.
+/// Remember the dialable address of `node`, if it was captured.
+fn record_addr(addrs: &mut HashMap<usize, Addr>, node: usize, addr: Option<Addr>) {
+    match addr {
+        Some(addr) => {
+            info!(node, addr = %addr, "node listen address captured");
+            addrs.insert(node, addr);
+        }
+        None => warn!(node, "could not capture listen address"),
+    }
+}
+
+/// Start a single node on loopback and capture its dialable address
+/// (`z2z://<node id>@127.0.0.1:<port>`).
 async fn start_node(
     i: usize,
-    kp: &Keypair,
+    key: &NodeKey,
     zephyr_json: &serde_json::Value,
     base_dir: &std::path::Path,
-    boot_addrs: &[String],
-) -> Option<(Arc<Zode>, Option<String>)> {
+    bootstrap: &[Addr],
+) -> Option<(Arc<Zode>, Option<Addr>)> {
     let data_dir = base_dir.join(format!("node-{i}"));
     let _ = std::fs::create_dir_all(&data_dir);
 
-    let listen_addr: Multiaddr = "/ip4/127.0.0.1/udp/0/quic-v1"
-        .parse()
-        .expect("well-known constant multiaddr");
-
-    let bootstrap_peers: Vec<Multiaddr> = boot_addrs
-        .iter()
-        .filter_map(|a| a.parse::<Multiaddr>().ok())
-        .collect();
-
-    let net_config = grid_net::NetworkConfig {
-        listen_addr,
-        keypair: Some(kp.clone()),
-        bootstrap_peers,
-        discovery: grid_net::DiscoveryConfig {
-            allow_private_addresses: true,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let net_config = grid_net::NetworkConfig::new(vec![LOCAL_LISTEN])
+        .with_key(key.clone())
+        .with_bootstrap_peers(bootstrap.to_vec())
+        .with_allow_private_addrs(true);
 
     let storage_config = grid_storage::StorageConfig::new(data_dir);
 
@@ -242,12 +234,7 @@ async fn start_node(
     match Zode::start(config).await {
         Ok(z) => {
             let zode = Arc::new(z);
-            let sync_addrs = zode.network().lock().await.listen_addresses();
-            let addr = if let Some(first) = sync_addrs.into_iter().next() {
-                Some(first.to_string())
-            } else {
-                capture_listen_addr(&zode).await
-            };
+            let addr = local_direct_addr(&zode, key).await;
             Some((zode, addr))
         }
         Err(e) => {
@@ -257,26 +244,17 @@ async fn start_node(
     }
 }
 
-/// Wait up to 5 seconds for the `LogEvent::Started` event from a Zode
-/// and return the listen address (which includes the peer ID).
-async fn capture_listen_addr(zode: &Arc<Zode>) -> Option<String> {
-    let mut rx = zode.subscribe_events();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        tokio::select! {
-            result = rx.recv() => {
-                match result {
-                    Ok(LogEvent::Started { listen_addr }) => return Some(listen_addr),
-                    Ok(_) => continue,
-                    Err(_) => return None,
-                }
-            }
-            _ = tokio::time::sleep_until(deadline) => {
-                warn!("timed out waiting for listen address");
-                return None;
-            }
-        }
-    }
+/// The node's bound direct address. The listeners are bound when the
+/// network service starts, so the address (with the OS-assigned port) is
+/// available right after [`Zode::start`].
+async fn local_direct_addr(zode: &Zode, key: &NodeKey) -> Option<Addr> {
+    let own = key.node_id();
+    zode.network()
+        .lock()
+        .await
+        .listen_addresses()
+        .into_iter()
+        .find(|addr| matches!(addr, Addr::Direct { .. }) && addr.node() == own)
 }
 
 /// Spawn a polling task for each node that updates shared state.
@@ -554,9 +532,7 @@ async fn flush_logs(shared: &Arc<Mutex<AppState>>, buf: &mut Vec<AggregatedLogEn
 fn classify_event(event: &LogEvent) -> (String, LogLevel) {
     let line = event.to_string();
     let level = match event {
-        LogEvent::PeerConnected(_) | LogEvent::PeerDiscovered(_) | LogEvent::Started { .. } => {
-            LogLevel::Info
-        }
+        LogEvent::PeerConnected(_) | LogEvent::Started { .. } => LogLevel::Info,
         LogEvent::PeerDisconnected(_) => LogLevel::Warn,
         LogEvent::ConnectionFailed { .. } | LogEvent::RelayFailed { .. } => LogLevel::Error,
         LogEvent::ShuttingDown => LogLevel::Warn,

@@ -207,7 +207,7 @@ fn render_peers(frame: &mut Frame, app: &mut App, area: Rect) {
 
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "ZODE discovery via GossipSub / bootstrap peers / Kademlia DHT.",
+        "ZODE discovery via bootstrap peers, relays and peers learned from connected ZODEs.",
         Style::default().fg(Color::DarkGray),
     )));
 

@@ -14,7 +14,7 @@ pub use messages::{
 };
 pub use types::{
     Block, BlockHeader, BlockVote, CertSignature, EpochId, FinalityCertificate, NoteCommitment,
-    NoteOutput, Nullifier, SpendTransaction, ValidatorInfo, ZoneId,
+    NoteOutput, Nullifier, SpendTransaction, ValidatorInfo, ZoneId, PROPOSAL_DOMAIN, VOTE_DOMAIN,
 };
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use grid_net::{
-    format_zode_id, Multiaddr, NetworkConfig, NetworkEvent, NetworkService, OutboundRequestId,
+    format_zode_id, Addr, NetworkConfig, NetworkEvent, NetworkService, OutboundRequestId,
     ZodeId,
 };
 use tokio::sync::Mutex;
@@ -12,7 +12,7 @@ use crate::error::SdkError;
 /// Configuration for the SDK client.
 #[derive(Debug, Clone, Default)]
 pub struct SdkConfig {
-    /// Network configuration (listen address, bootstrap peers).
+    /// Network configuration (listen addresses, bootstrap peers, relays).
     pub network: NetworkConfig,
 }
 
@@ -23,7 +23,7 @@ pub(crate) enum PendingRequest {
 
 /// SDK client wrapping network connectivity to Zodes.
 ///
-/// Create via [`Client::connect`]. The client maintains a libp2p connection
+/// Create via [`Client::connect`]. The client maintains z2z connections
 /// and tracks connected peers for sector operations.
 pub struct Client {
     pub(crate) network: Arc<Mutex<NetworkService>>,
@@ -76,7 +76,7 @@ impl Client {
     }
 
     /// Dial a specific address (e.g. a known Zode).
-    pub async fn dial(&self, addr: Multiaddr) -> Result<(), SdkError> {
+    pub async fn dial(&self, addr: Addr) -> Result<(), SdkError> {
         self.network
             .lock()
             .await
@@ -107,13 +107,13 @@ impl Client {
             let Some(event) = event else { return };
 
             match event {
-                NetworkEvent::PeerConnected(peer) => {
+                NetworkEvent::PeerConnected { peer, .. } => {
                     let mut p = peers.lock().await;
                     if !p.contains(&peer) {
                         p.push(peer);
                     }
                 }
-                NetworkEvent::PeerDisconnected(peer) => {
+                NetworkEvent::PeerDisconnected { peer } => {
                     peers.lock().await.retain(|p| p != &peer);
                 }
                 NetworkEvent::SectorRequestResult {

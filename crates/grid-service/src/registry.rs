@@ -372,6 +372,12 @@ impl ServiceRegistry {
         self.gossip_handlers.push(handler);
     }
 
+    /// Every registered gossip handler (for checks that run outside the
+    /// registry lock, such as a network gossip policy).
+    pub fn gossip_handlers(&self) -> Vec<Arc<dyn ServiceGossipHandler>> {
+        self.gossip_handlers.clone()
+    }
+
     /// Find the first handler that claims this topic, if any.
     pub fn gossip_handler_for(&self, topic: &str) -> Option<&Arc<dyn ServiceGossipHandler>> {
         self.gossip_handlers.iter().find(|h| h.handles_topic(topic))

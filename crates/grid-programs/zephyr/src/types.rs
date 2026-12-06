@@ -49,13 +49,21 @@ pub struct SpendTransaction {
     pub proof: Vec<u8>,
 }
 
+/// Domain tag prefixed to the block hash in a proposer signature.
+pub const PROPOSAL_DOMAIN: &[u8] = b"zephyr:v1:proposal";
+/// Domain tag prefixed to the block hash in a vote signature. Certificate
+/// signatures are vote signatures, so they verify under this tag too.
+pub const VOTE_DOMAIN: &[u8] = b"zephyr:v1:vote";
+
 /// A validator in the global pool.
+///
+/// `validator_id` is the validator's node id: the 32-byte fingerprint of
+/// its ML-DSA-87 verifying key. Signed messages carry the full key, which
+/// must fingerprint to this id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ValidatorInfo {
     #[serde(with = "serde_bytes")]
     pub validator_id: [u8; 32],
-    #[serde(with = "serde_bytes")]
-    pub pubkey: [u8; 32],
     pub p2p_endpoint: String,
 }
 
@@ -84,6 +92,11 @@ pub struct Block {
     pub transactions: Vec<SpendTransaction>,
     #[serde(with = "serde_bytes")]
     pub block_hash: [u8; 32],
+    /// The proposer's ML-DSA-87 verifying key; fingerprints to
+    /// `header.proposer_id`.
+    #[serde(with = "serde_bytes")]
+    pub proposer_pk: Vec<u8>,
+    /// ML-DSA-87 signature over `PROPOSAL_DOMAIN || block_hash`.
     #[serde(with = "serde_bytes")]
     pub proposer_sig: Vec<u8>,
 }
@@ -97,6 +110,10 @@ pub struct BlockVote {
     pub block_hash: [u8; 32],
     #[serde(with = "serde_bytes")]
     pub voter_id: [u8; 32],
+    /// The voter's ML-DSA-87 verifying key; fingerprints to `voter_id`.
+    #[serde(with = "serde_bytes")]
+    pub voter_pk: Vec<u8>,
+    /// ML-DSA-87 signature over `VOTE_DOMAIN || block_hash`.
     #[serde(with = "serde_bytes")]
     pub signature: Vec<u8>,
 }
@@ -114,11 +131,16 @@ pub struct FinalityCertificate {
     pub signatures: Vec<CertSignature>,
 }
 
-/// A validator's signature in a finality certificate.
+/// A validator's vote signature in a finality certificate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CertSignature {
     #[serde(with = "serde_bytes")]
     pub validator_id: [u8; 32],
+    /// The validator's ML-DSA-87 verifying key; fingerprints to
+    /// `validator_id`.
+    #[serde(with = "serde_bytes")]
+    pub public_key: Vec<u8>,
+    /// ML-DSA-87 signature over `VOTE_DOMAIN || block_hash`.
     #[serde(with = "serde_bytes")]
     pub signature: Vec<u8>,
 }

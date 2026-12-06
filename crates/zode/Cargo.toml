@@ -19,6 +19,7 @@ grid-services-interlink = { path = "../grid-services/interlink" }
 grid-services-zephyr = { path = "../grid-services/zephyr" }
 grid-proof = { path = "../grid-proof" }
 grid-proof-stark = { path = "../grid-proof-stark" }
+axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 tracing = "0.1"
 thiserror = "2"
@@ -30,6 +31,7 @@ subtle = "2.6"
 zid = { workspace = true }
 
 [dev-dependencies]
+async-trait = "0.1"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 zid = { workspace = true, features = ["testkit"] }

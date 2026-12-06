@@ -138,7 +138,7 @@ impl NetworkVisualization {
         } else if node.connected {
             format!("{short}  connected")
         } else {
-            format!("{short}  discovered")
+            format!("{short}  disconnected")
         };
         painter.text(
             sp + egui::vec2(r + 8.0, 0.0),
@@ -182,7 +182,7 @@ impl NetworkVisualization {
         } else if node.connected {
             ("Connected", colors::CONNECTED)
         } else {
-            ("Discovered", colors::TEXT_MUTED)
+            ("Disconnected", colors::TEXT_MUTED)
         };
 
         let margin = 12.0;

@@ -1,9 +1,10 @@
 //! Root-key operations used by the UI: generate, recover, derive machine
-//! keys and build the vault plaintext. PQ key generation runs on a thread
-//! with a large stack.
+//! keys, the node (network) key, and build the vault plaintext. PQ key
+//! generation runs on a thread with a large stack.
 
 use std::sync::Arc;
 
+use zeroize::Zeroizing;
 use zid::{
     IdentityId, IdentityVerifyingKey, MachineId, MachineKeyCapabilities, MachineKeyPair, NeuralKey,
     ShamirShare,
@@ -87,12 +88,24 @@ pub(crate) fn derive_machine_key(
     .map_err(|e| e.to_string())
 }
 
+/// Generate a fresh ML-DSA-87 node (network) key.
+pub(crate) fn generate_node_key() -> Result<grid_net::NodeKey, String> {
+    run_keygen_thread("node-keygen", grid_net::NodeKey::generate)?.map_err(|e| e.to_string())
+}
+
+/// Rebuild the node key from its persisted seed.
+pub(crate) fn node_key_from_seed(seed: &[u8; 32]) -> Result<grid_net::NodeKey, String> {
+    let seed = Zeroizing::new(*seed);
+    run_keygen_thread("node-key", move || grid_net::NodeKey::from_seed(&seed))
+}
+
 /// Build the vault plaintext for the identity's latest machine key.
+/// `node_key_seed` is the node key seed (all zeros if not set yet).
 pub(crate) fn build_plaintext(
     root_key: &NeuralKey,
     identity_id: [u8; 16],
     machine_key: &DerivedMachineKey,
-    libp2p_keypair: Vec<u8>,
+    node_key_seed: &[u8; 32],
 ) -> VaultPlaintext {
     VaultPlaintext {
         root_key: *root_key.as_bytes(),
@@ -100,6 +113,6 @@ pub(crate) fn build_plaintext(
         machine_id: machine_key.machine_id,
         epoch: machine_key.epoch,
         capabilities: machine_key.capabilities.bits(),
-        libp2p_keypair,
+        node_key_seed: *node_key_seed,
     }
 }

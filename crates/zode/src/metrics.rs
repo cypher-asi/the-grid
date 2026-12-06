@@ -17,6 +17,10 @@ pub struct ZodeMetrics {
     pub db_size_bytes: AtomicU64,
     /// Total JSON-RPC requests received.
     pub rpc_requests_total: AtomicU64,
+    /// Sector gossip dropped because every verification slot was busy.
+    pub gossip_dropped_busy: AtomicU64,
+    /// Incoming sector requests answered with a busy error.
+    pub requests_busy: AtomicU64,
 }
 
 impl ZodeMetrics {
@@ -54,6 +58,14 @@ impl ZodeMetrics {
         self.rpc_requests_total.store(count, Ordering::Relaxed);
     }
 
+    pub fn inc_gossip_dropped_busy(&self) {
+        self.gossip_dropped_busy.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn inc_requests_busy(&self) {
+        self.requests_busy.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Snapshot all counters for display.
     pub fn snapshot(&self) -> MetricsSnapshot {
         MetricsSnapshot {
@@ -64,6 +76,8 @@ impl ZodeMetrics {
             peer_count: self.peer_count.load(Ordering::Relaxed),
             db_size_bytes: self.db_size_bytes.load(Ordering::Relaxed),
             rpc_requests_total: self.rpc_requests_total.load(Ordering::Relaxed),
+            gossip_dropped_busy: self.gossip_dropped_busy.load(Ordering::Relaxed),
+            requests_busy: self.requests_busy.load(Ordering::Relaxed),
         }
     }
 }
@@ -78,4 +92,6 @@ pub struct MetricsSnapshot {
     pub peer_count: u64,
     pub db_size_bytes: u64,
     pub rpc_requests_total: u64,
+    pub gossip_dropped_busy: u64,
+    pub requests_busy: u64,
 }

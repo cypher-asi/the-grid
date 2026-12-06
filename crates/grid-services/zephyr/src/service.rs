@@ -245,17 +245,8 @@ impl Service for ZephyrService {
 
         if self.config.self_validate && validators.is_empty() {
             if let Some(id) = ctx.identity() {
-                let pk_bytes = id.public_key();
-                let mut vid = [0u8; 32];
-                let copy_len = pk_bytes.len().min(32);
-                vid[..copy_len].copy_from_slice(&pk_bytes[..copy_len]);
-
-                let mut pubkey = [0u8; 32];
-                pubkey[..copy_len].copy_from_slice(&pk_bytes[..copy_len]);
-
                 validators.push(ValidatorInfo {
-                    validator_id: vid,
-                    pubkey,
+                    validator_id: *id.node_id(),
                     p2p_endpoint: id.zode_id().to_string(),
                 });
                 info!("self_validate enabled; running as solo validator");
@@ -277,13 +268,14 @@ impl Service for ZephyrService {
             }
         };
 
-        let my_validator_id = {
-            let pk_bytes = node_identity.public_key();
-            let mut vid = [0u8; 32];
-            let copy_len = pk_bytes.len().min(32);
-            vid[..copy_len].copy_from_slice(&pk_bytes[..copy_len]);
-            vid
-        };
+        // The validator id is the node id: the fingerprint of the node's
+        // ML-DSA-87 key. Peers check that fingerprint on every signature, so
+        // an identity whose id does not match its key could never be counted.
+        let my_validator_id = *node_identity.node_id();
+        if crate::crypto::validator_id_of(node_identity.public_key()) != my_validator_id {
+            warn!("node id does not match its ML-DSA-87 key; Zephyr running in observer mode");
+            return Ok(());
+        }
 
         let epoch_mgr = EpochManager::new(
             0,

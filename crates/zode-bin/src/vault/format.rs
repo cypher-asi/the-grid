@@ -1,14 +1,19 @@
-//! Vault v2 on-disk header and KDF parameters.
+//! Vault v3 on-disk header and KDF parameters.
 //!
 //! Layout (all integers big-endian):
 //!
 //! ```text
-//! magic "ZVLT" (4) || version 2 (1) || kdf id (1) || m_cost_kib u32 || t_cost u32
+//! magic "ZVLT" (4) || version 3 (1) || kdf id (1) || m_cost_kib u32 || t_cost u32
 //!   || p_cost u32 || salt (16) || XChaCha20-Poly1305 nonce (24) || AEAD ciphertext
 //! ```
 //!
 //! The AEAD associated data is the exact header bytes, so any change to the
 //! version, KDF id, cost parameters, salt or nonce makes decryption fail.
+//!
+//! v3 has the same header as v2; only the sealed plaintext changed (the
+//! libp2p keypair was replaced by the ML-DSA-87 node key seed). v2 and v1
+//! files are rejected with [`VaultError::UnsupportedVersion`], whose message
+//! tells the user to recover the identity from the Shamir shares.
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use zeroize::Zeroizing;
@@ -17,8 +22,9 @@ use super::VaultError;
 
 /// File magic.
 pub(crate) const MAGIC: [u8; 4] = *b"ZVLT";
-/// Current (and only accepted) vault format version.
-pub(crate) const FORMAT_VERSION: u8 = 2;
+/// Current (and only accepted) vault format version. v2 vaults held a
+/// libp2p keypair and are rejected like v1.
+pub(crate) const FORMAT_VERSION: u8 = 3;
 /// KDF identifier for Argon2id, version 0x13.
 pub(crate) const KDF_ARGON2ID_V13: u8 = 1;
 

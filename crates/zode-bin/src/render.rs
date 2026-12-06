@@ -121,7 +121,6 @@ pub(crate) fn render_settings(app: &mut ZodeApp, ui: &mut egui::Ui, state: &Stat
             SettingsSection::Peers => render_peers_settings(app, ui),
             SettingsSection::Relay => render_relay_peers(app, ui),
             SettingsSection::Programs => render_programs(app, ui),
-            SettingsSection::Discovery => render_discovery_settings(app, ui),
             SettingsSection::RpcServer => render_rpc_settings(app, ui),
             SettingsSection::Info => render_info(ui, state),
         });
@@ -193,7 +192,7 @@ fn render_peers_settings(app: &mut ZodeApp, ui: &mut egui::Ui) {
     section(ui, "Bootstrap Peers", |ui| {
         hint_label(
             ui,
-            "Multiaddrs of other ZODE nodes to connect to on startup.",
+            "z2z addresses (z2z://<zode-id>@host:port) of other ZODE nodes to connect to on startup.",
         );
         ui.add_space(spacing::MD);
         editable_list(
@@ -238,10 +237,10 @@ fn render_relay_peers(app: &mut ZodeApp, ui: &mut egui::Ui) {
     section(ui, "Relay", |ui| {
         hint_label(
             ui,
-            "Relay-first connectivity for NAT-restricted nodes. Add public relay peers and enable relay transport.",
+            "Connectivity for NAT-restricted nodes: the ZODE reserves a slot on each relay (z2z://<relay-id>@host:port) and is reachable at its relayed address.",
         );
         ui.add_space(spacing::MD);
-        ui.checkbox(&mut app.settings.enable_relay, "Enable Relay Transport");
+        ui.checkbox(&mut app.settings.enable_relay, "Use Relays");
         ui.add_space(spacing::MD);
         editable_list(
             ui,
@@ -272,34 +271,6 @@ fn render_programs(app: &mut ZodeApp, ui: &mut egui::Ui) {
             &mut app.settings.topic_input,
             360.0,
         );
-    });
-}
-
-fn render_discovery_settings(app: &mut ZodeApp, ui: &mut egui::Ui) {
-    section(ui, "Discovery", |ui| {
-        hint_label(
-            ui,
-            "Automatic zode discovery via Kademlia DHT. Nodes find each other transitively.",
-        );
-        ui.add_space(spacing::MD);
-        ui.checkbox(&mut app.settings.enable_kademlia, "Enable DHT Discovery");
-
-        if app.settings.enable_kademlia {
-            ui.indent("kad_settings", |ui| {
-                ui.checkbox(
-                    &mut app.settings.kademlia_server_mode,
-                    "Server mode (respond to DHT queries from other zodes)",
-                );
-                ui.horizontal(|ui| {
-                    field_label(ui, "Random walk interval (seconds)");
-                    ui.add(
-                        egui::DragValue::new(&mut app.settings.random_walk_interval_secs)
-                            .range(5..=300)
-                            .speed(1),
-                    );
-                });
-            });
-        }
     });
 }
 
@@ -410,6 +381,16 @@ pub(crate) fn render_status(app: &mut ZodeApp, ui: &mut egui::Ui, state: &StateS
     }
 }
 
+/// The z2z address peers dial: `listen` itself if it already is one,
+/// otherwise `z2z://<id>@<listen socket address>`.
+fn dial_address(listen: &str, zode_id: &str) -> String {
+    if listen.starts_with("z2z://") {
+        return listen.to_string();
+    }
+    let id = zode_id.strip_prefix("Zx").unwrap_or(zode_id);
+    format!("z2z://{id}@{listen}")
+}
+
 fn render_zode_status(
     ui: &mut egui::Ui,
     status: &zode::ZodeStatus,
@@ -419,7 +400,7 @@ fn render_zode_status(
     let full_addr = state
         .listen_addr
         .as_ref()
-        .map(|listen| format!("{listen}/p2p/{}", status.zode_id));
+        .map(|listen| dial_address(listen, &status.zode_id));
 
     section(ui, "ZODE", |ui| {
         kv_stacked_copyable(ui, "ZODE ID", &status.zode_id);
@@ -530,7 +511,7 @@ pub(crate) fn render_peers(_app: &ZodeApp, ui: &mut egui::Ui, state: &StateSnaps
         ui.add_space(spacing::SM);
         hint_label(
             ui,
-            "ZODE discovery via GossipSub / bootstrap peers / Kademlia DHT.",
+            "ZODEs are reached via bootstrap peers, remembered peers and relays.",
         );
         ui.add_space(spacing::MD);
 

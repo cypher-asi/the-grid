@@ -20,7 +20,6 @@ mod tests {
                 id[0] = i as u8;
                 ValidatorInfo {
                     validator_id: id,
-                    pubkey: id,
                     p2p_endpoint: format!("/ip4/127.0.0.1/tcp/{}", 4000 + i),
                 }
             })

@@ -9,14 +9,14 @@ pub(crate) fn shorten_id(id: &str, prefix_len: usize, suffix_len: usize) -> Stri
     }
 }
 
-/// Shorten a Zode ID by stripping the common prefix.
+/// Shorten a Zode ID (`Zx` + 64 hex digits) to `Zx..<tail>`.
 pub(crate) fn shorten_zid(id: &str, tail_chars: usize) -> String {
-    const ZODE_PREFIX: &str = "Zx12D3KooW";
-    if let Some(unique) = id.strip_prefix(ZODE_PREFIX) {
-        let n = tail_chars.min(unique.len());
-        format!("Zx..{}", &unique[unique.len() - n..])
-    } else {
-        shorten_id(id, 4, tail_chars)
+    const ZODE_PREFIX: &str = "Zx";
+    match id.strip_prefix(ZODE_PREFIX) {
+        Some(unique) if unique.is_ascii() && unique.len() > tail_chars => {
+            format!("Zx..{}", &unique[unique.len() - tail_chars..])
+        }
+        _ => shorten_id(id, 4, tail_chars),
     }
 }
 
@@ -70,4 +70,17 @@ pub(crate) fn node_color(index: usize) -> eframe::egui::Color32 {
         Color32::from_rgb(200, 200, 100),
     ];
     PALETTE[index % PALETTE.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shorten_zid_keeps_tail_of_hex_id() {
+        let id = format!("Zx{}", "ab".repeat(31) + "cdef");
+        assert_eq!(shorten_zid(&id, 4), "Zx..cdef");
+        assert_eq!(shorten_zid("Zx12", 4), "Zx12");
+        assert_eq!(shorten_zid("other-identifier", 4), "othe...fier");
+    }
 }
