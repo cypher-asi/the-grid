@@ -1,14 +1,15 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
+use subtle::ConstantTimeEq;
 
 use crate::GridError;
 
 /// 32-byte program identity: `SHA-256(canonical_cbor(ProgramDescriptor))`.
 ///
 /// Hex-encoded in APIs and logs. Deterministic: the same descriptor always
-/// produces the same ProgramId.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// produces the same ProgramId. Compared in constant time.
+#[derive(Clone, Copy, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ProgramId(#[serde(with = "serde_bytes")] [u8; 32]);
 
@@ -36,6 +37,26 @@ impl ProgramId {
             GridError::Decode("ProgramId hex must decode to exactly 32 bytes".into())
         })?;
         Ok(Self(arr))
+    }
+}
+
+impl ConstantTimeEq for ProgramId {
+    fn ct_eq(&self, other: &Self) -> subtle::Choice {
+        self.0.ct_eq(&other.0)
+    }
+}
+
+impl PartialEq for ProgramId {
+    fn eq(&self, other: &Self) -> bool {
+        self.ct_eq(other).into()
+    }
+}
+
+// Hashes exactly the bytes that `PartialEq` compares, so `a == b` implies
+// equal hashes.
+impl std::hash::Hash for ProgramId {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
     }
 }
 

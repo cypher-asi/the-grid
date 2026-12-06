@@ -1,6 +1,7 @@
 use std::ops::Deref;
 
 use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq;
 
 use crate::{ErrorCode, ProgramId, ProofSystem, SectorId};
 
@@ -17,9 +18,32 @@ pub const MAX_BATCH_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 macro_rules! define_hash_newtype {
     ($(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
-        #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        ///
+        /// Compared in constant time (for equal lengths; the length itself is
+        /// not secret).
+        #[derive(Debug, Clone, Eq, Serialize, Deserialize)]
         #[serde(transparent)]
         pub struct $name(#[serde(with = "serde_bytes")] pub Vec<u8>);
+
+        impl ConstantTimeEq for $name {
+            fn ct_eq(&self, other: &Self) -> subtle::Choice {
+                self.0.as_slice().ct_eq(other.0.as_slice())
+            }
+        }
+
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                self.ct_eq(other).into()
+            }
+        }
+
+        // Hashes exactly the bytes that `PartialEq` compares, so `a == b`
+        // implies equal hashes.
+        impl std::hash::Hash for $name {
+            fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+                self.0.hash(state);
+            }
+        }
 
         impl Deref for $name {
             type Target = [u8];
@@ -399,6 +423,19 @@ mod tests {
         let decoded: SectorAppendRequest = decode_canonical(&bytes).expect("decode");
         assert_eq!(req, decoded);
         assert!(decoded.shape_proof.is_none());
+    }
+
+    #[test]
+    fn hash_newtypes_compare_by_value() {
+        use std::collections::HashSet;
+
+        assert_eq!(CiphertextHash(vec![1; 32]), CiphertextHash(vec![1; 32]));
+        assert_ne!(CiphertextHash(vec![1; 32]), CiphertextHash(vec![2; 32]));
+        assert_ne!(SchemaHash(vec![1; 32]), SchemaHash(vec![1; 31]));
+        let set: HashSet<SchemaHash> = [SchemaHash(vec![3; 32]), SchemaHash(vec![3; 32])]
+            .into_iter()
+            .collect();
+        assert_eq!(set.len(), 1);
     }
 
     #[test]

@@ -2763,8 +2763,8 @@ dependencies = [
  "serde",
  "serde_bytes",
  "sha2",
+ "subtle",
  "thiserror 2.0.18",
- "zid",
 ]
 
 [[package]]
@@ -2783,6 +2783,7 @@ dependencies = [
  "serde",
  "serde_bytes",
  "sha2",
+ "subtle",
  "thiserror 2.0.18",
  "zeroize",
  "zid",
