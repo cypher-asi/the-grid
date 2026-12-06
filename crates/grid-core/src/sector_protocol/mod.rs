@@ -2,7 +2,7 @@ use std::ops::Deref;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ErrorCode, ProgramId, ProofSystem, SectorId};
+use crate::{ChannelMode, ErrorCode, ProgramId, ProofSystem, SectorId, WriterSignature};
 
 /// Maximum entries in a single batch request.
 pub const MAX_BATCH_ENTRIES: usize = 64;
@@ -142,6 +142,13 @@ pub struct SectorAppendRequest {
     pub entry: Vec<u8>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub shape_proof: Option<ShapeProof>,
+    /// How the entry is stored: ciphertext or public plaintext.
+    pub mode: ChannelMode,
+    /// Writer signature over `append_signing_bytes`. Required on every
+    /// remote and gossiped append; only in-process service appends may omit
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer: Option<WriterSignature>,
 }
 
 /// Response to a sector append.
@@ -171,6 +178,10 @@ pub struct SectorReadLogRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SectorReadLogResponse {
     pub entries: Vec<serde_bytes::ByteBuf>,
+    /// Writer signature of each entry, parallel to `entries` (`None` for an
+    /// in-process service entry stored without one).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writers: Vec<Option<WriterSignature>>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub error_code: Option<ErrorCode>,
 }
@@ -206,6 +217,13 @@ pub struct SectorBatchAppendEntry {
     pub entry: Vec<u8>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub shape_proof: Option<ShapeProof>,
+    /// How the entry is stored: ciphertext or public plaintext.
+    pub mode: ChannelMode,
+    /// Writer signature over `append_signing_bytes`. Required on every
+    /// remote and gossiped append; only in-process service appends may omit
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer: Option<WriterSignature>,
 }
 
 /// Batch append: multiple entries to different sectors under one program.
@@ -369,80 +387,14 @@ pub struct GossipSectorAppend {
     pub payload: Vec<u8>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub shape_proof: Option<ShapeProof>,
+    /// How the entry is stored: ciphertext or public plaintext.
+    pub mode: ChannelMode,
+    /// Writer signature over `append_signing_bytes`. Required on every
+    /// remote and gossiped append; only in-process service appends may omit
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer: Option<WriterSignature>,
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{decode_canonical, encode_canonical};
-
-    fn sample_shape_proof() -> ShapeProof {
-        ShapeProof {
-            proof_system: ProofSystem::Groth16,
-            ciphertext_hash: CiphertextHash(vec![0xAA; 32]),
-            proof_bytes: vec![0xBB; 128],
-            schema_hash: SchemaHash(vec![0xCC; 32]),
-            size_bucket: 4096,
-        }
-    }
-
-    #[test]
-    fn shape_proof_serialization_round_trip() {
-        let proof = sample_shape_proof();
-        let bytes = encode_canonical(&proof).expect("encode");
-        let decoded: ShapeProof = decode_canonical(&bytes).expect("decode");
-        assert_eq!(proof, decoded);
-    }
-
-    #[test]
-    fn sector_append_request_with_proof_round_trip() {
-        let req = SectorAppendRequest {
-            program_id: ProgramId::from([1u8; 32]),
-            sector_id: SectorId::from_bytes(vec![2u8; 16]),
-            entry: b"payload".to_vec(),
-            shape_proof: Some(sample_shape_proof()),
-        };
-        let bytes = encode_canonical(&req).expect("encode");
-        let decoded: SectorAppendRequest = decode_canonical(&bytes).expect("decode");
-        assert_eq!(req, decoded);
-        assert!(decoded.shape_proof.is_some());
-    }
-
-    #[test]
-    fn sector_append_request_without_proof_round_trip() {
-        let req = SectorAppendRequest {
-            program_id: ProgramId::from([3u8; 32]),
-            sector_id: SectorId::from_bytes(vec![4u8; 16]),
-            entry: b"no proof".to_vec(),
-            shape_proof: None,
-        };
-        let bytes = encode_canonical(&req).expect("encode");
-        let decoded: SectorAppendRequest = decode_canonical(&bytes).expect("decode");
-        assert_eq!(req, decoded);
-        assert!(decoded.shape_proof.is_none());
-    }
-
-    #[test]
-    fn gossip_with_proof_round_trip() {
-        let gossip = GossipSectorAppend {
-            program_id: ProgramId::from([5u8; 32]),
-            sector_id: SectorId::from_bytes(vec![6u8; 16]),
-            index: 42,
-            payload: b"gossip payload".to_vec(),
-            shape_proof: Some(sample_shape_proof()),
-        };
-        let bytes = encode_canonical(&gossip).expect("encode");
-        let decoded: GossipSectorAppend = decode_canonical(&bytes).expect("decode");
-        assert_eq!(gossip, decoded);
-        assert!(decoded.shape_proof.is_some());
-    }
-
-    #[test]
-    fn hash_newtype_equality_compares_bytes_and_length() {
-        let hash = CiphertextHash(vec![0xAA; 32]);
-        assert_eq!(hash, CiphertextHash(vec![0xAA; 32]));
-        assert_ne!(hash, CiphertextHash(vec![0xAB; 32]));
-        assert_ne!(hash, CiphertextHash(vec![0xAA; 31]));
-        assert_ne!(SchemaHash(vec![]), SchemaHash(vec![0]));
-    }
-}
+mod tests;

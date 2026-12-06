@@ -1,7 +1,7 @@
 use grid_core::{ProgramId, SectorId};
 
 use crate::error::StorageError;
-use crate::rocks::{RocksStorage, CF_PROOFS, CF_SECTORS, CF_SERVICE_KV};
+use crate::rocks::{RocksStorage, CF_PROOFS, CF_SECTORS, CF_SERVICE_KV, CF_WRITERS};
 use crate::sector_traits::{SectorStorageStats, SectorStore};
 
 const PID_LEN: usize = 32;
@@ -57,6 +57,20 @@ impl SectorStore for RocksStorage {
         read_entries(self, cf, &prefix, &start, max_entries)
     }
 
+    fn read_log_indexed(
+        &self,
+        program_id: &ProgramId,
+        sector_id: &SectorId,
+        from_index: u64,
+        max_entries: usize,
+    ) -> Result<Vec<(u64, Vec<u8>)>, StorageError> {
+        validate_sector_id(sector_id)?;
+        let cf = self.cf_handle(CF_SECTORS)?;
+        let prefix = build_sector_prefix(program_id, sector_id);
+        let start = build_entry_key(program_id, sector_id, from_index);
+        read_entries_indexed(self, cf, &prefix, &start, max_entries)
+    }
+
     fn log_length(
         &self,
         program_id: &ProgramId,
@@ -84,8 +98,9 @@ impl SectorStore for RocksStorage {
     }
 
     fn program_size_bytes(&self, program_id: &ProgramId) -> Result<u64, StorageError> {
-        let cf = self.cf_handle(CF_SECTORS)?;
-        sum_program_bytes(self, cf, program_id)
+        let entries = sum_program_bytes(self, self.cf_handle(CF_SECTORS)?, program_id)?;
+        let writers = sum_program_bytes(self, self.cf_handle(CF_WRITERS)?, program_id)?;
+        Ok(entries.saturating_add(writers))
     }
 
     fn get_entry(
@@ -111,6 +126,32 @@ impl SectorStore for RocksStorage {
         let key = build_entry_key(program_id, sector_id, index);
         self.db().put_cf(cf, &key, proof)?;
         Ok(())
+    }
+
+    fn store_writer(
+        &self,
+        program_id: &ProgramId,
+        sector_id: &SectorId,
+        index: u64,
+        writer: &[u8],
+    ) -> Result<(), StorageError> {
+        validate_sector_id(sector_id)?;
+        let cf = self.cf_handle(CF_WRITERS)?;
+        let key = build_entry_key(program_id, sector_id, index);
+        self.db().put_cf(cf, &key, writer)?;
+        Ok(())
+    }
+
+    fn get_writer(
+        &self,
+        program_id: &ProgramId,
+        sector_id: &SectorId,
+        index: u64,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        validate_sector_id(sector_id)?;
+        let cf = self.cf_handle(CF_WRITERS)?;
+        let key = build_entry_key(program_id, sector_id, index);
+        Ok(self.db().get_cf(cf, &key)?)
     }
 
     fn get_proof(
@@ -170,25 +211,6 @@ impl SectorStore for RocksStorage {
             }
         }
         Ok(results)
-    }
-}
-
-impl RocksStorage {
-    /// Like [`SectorStore::read_log`] but returns `(index, entry)` pairs,
-    /// allowing callers to correctly track progress in sparse logs where
-    /// entries may not start at `from_index`.
-    pub fn read_log_indexed(
-        &self,
-        program_id: &ProgramId,
-        sector_id: &SectorId,
-        from_index: u64,
-        max_entries: usize,
-    ) -> Result<Vec<(u64, Vec<u8>)>, StorageError> {
-        validate_sector_id(sector_id)?;
-        let cf = self.cf_handle(CF_SECTORS)?;
-        let prefix = build_sector_prefix(program_id, sector_id);
-        let start = build_entry_key(program_id, sector_id, from_index);
-        read_entries_indexed(self, cf, &prefix, &start, max_entries)
     }
 }
 

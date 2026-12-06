@@ -8,10 +8,13 @@ const CF_METADATA: &str = "metadata";
 pub(crate) const CF_SECTORS: &str = "sectors";
 pub(crate) const CF_PROOFS: &str = "proofs";
 pub(crate) const CF_SERVICE_KV: &str = "service_kv";
+/// Writer signatures of log entries, keyed like `sectors`.
+pub(crate) const CF_WRITERS: &str = "writers";
 
 /// RocksDB-backed storage implementation.
 ///
-/// Provides sector storage via column families: `sectors` and `metadata`.
+/// Provides sector storage via column families: `sectors`, `writers`,
+/// `proofs`, `service_kv` and `metadata`.
 pub struct RocksStorage {
     db: DB,
     #[allow(dead_code)]
@@ -35,7 +38,13 @@ impl RocksStorage {
             CompressionType::Zstd => rocksdb::DBCompressionType::Zstd,
         };
 
-        let cf_names = [CF_METADATA, CF_SECTORS, CF_PROOFS, CF_SERVICE_KV];
+        let cf_names = [
+            CF_METADATA,
+            CF_SECTORS,
+            CF_PROOFS,
+            CF_SERVICE_KV,
+            CF_WRITERS,
+        ];
         let cf_descriptors: Vec<ColumnFamilyDescriptor> = cf_names
             .iter()
             .map(|name| {

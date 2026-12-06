@@ -127,3 +127,16 @@ fn debug_output_redacts_secrets() {
     assert!(text.contains("did:zid:"));
     assert!(!text.contains("signing"));
 }
+
+#[test]
+fn signing_key_verifies_and_fingerprints_like_the_machine_key() {
+    let kp = keypair(9);
+    let pk = kp.public_key();
+    let signing = pk.signing_key();
+    assert_eq!(signing.fingerprint(), pk.fingerprint());
+    assert_eq!(signing.did(), pk.did());
+    let decoded = IdentityVerifyingKey::from_bytes(&signing.to_bytes()).unwrap();
+    let sig = kp.sign(b"append").unwrap();
+    assert!(decoded.verify(b"append", &sig).is_ok());
+    assert!(decoded.verify(b"other", &sig).is_err());
+}

@@ -1,7 +1,9 @@
 use crate::interlink::{
     sector_id_for_channel, sector_id_for_message, ChannelId, InterlinkDescriptor, ZMessage,
 };
-use grid_core::ProofSystem;
+use grid_core::{ChannelMode, ProofSystem};
+
+const ENC: ChannelMode = ChannelMode::Encrypted;
 
 #[test]
 fn interlink_program_id_deterministic() {
@@ -38,21 +40,21 @@ fn program_topic_matches_descriptor_topic() {
 fn channel_id_sector_deterministic() {
     let ch1 = ChannelId::from_str_id("general");
     let ch2 = ChannelId::from_str_id("general");
-    assert_eq!(ch1.sector_id(), ch2.sector_id());
+    assert_eq!(ch1.sector_id(ENC), ch2.sector_id(ENC));
 }
 
 #[test]
 fn different_channels_different_sectors() {
     let ch1 = ChannelId::from_str_id("general");
     let ch2 = ChannelId::from_str_id("random");
-    assert_ne!(ch1.sector_id(), ch2.sector_id());
+    assert_ne!(ch1.sector_id(ENC), ch2.sector_id(ENC));
 }
 
 #[test]
 fn sector_id_for_channel_consistency() {
     let ch = ChannelId::from_str_id("test-channel");
-    let sid1 = sector_id_for_channel(&ch);
-    let sid2 = ch.sector_id();
+    let sid1 = sector_id_for_channel(&ch, ENC);
+    let sid2 = ch.sector_id(ENC);
     assert_eq!(sid1.as_bytes(), sid2.as_bytes());
 }
 
@@ -86,30 +88,30 @@ fn zmessage_size_limit() {
 fn test_channel_id_reserved() {
     let ch = ChannelId::from_str_id(crate::interlink::TEST_CHANNEL_ID);
     assert_eq!(ch.as_bytes(), b"INTERLINK-MAIN");
-    let _ = ch.sector_id();
+    let _ = ch.sector_id(ENC);
 }
 
 #[test]
 fn sector_id_for_message_deterministic() {
     let ch = ChannelId::from_str_id("general");
-    let s1 = sector_id_for_message(&ch, 1700000000000, "did:zid:sender");
-    let s2 = sector_id_for_message(&ch, 1700000000000, "did:zid:sender");
+    let s1 = sector_id_for_message(&ch, ENC, 1700000000000, "did:zid:sender");
+    let s2 = sector_id_for_message(&ch, ENC, 1700000000000, "did:zid:sender");
     assert_eq!(s1, s2);
 }
 
 #[test]
 fn sector_id_for_message_differs_by_timestamp() {
     let ch = ChannelId::from_str_id("general");
-    let s1 = sector_id_for_message(&ch, 1700000000000, "did:zid:sender");
-    let s2 = sector_id_for_message(&ch, 1700000000001, "did:zid:sender");
+    let s1 = sector_id_for_message(&ch, ENC, 1700000000000, "did:zid:sender");
+    let s2 = sector_id_for_message(&ch, ENC, 1700000000001, "did:zid:sender");
     assert_ne!(s1, s2);
 }
 
 #[test]
 fn sector_id_for_message_differs_by_sender() {
     let ch = ChannelId::from_str_id("general");
-    let s1 = sector_id_for_message(&ch, 1700000000000, "did:zid:alice");
-    let s2 = sector_id_for_message(&ch, 1700000000000, "did:zid:bob");
+    let s1 = sector_id_for_message(&ch, ENC, 1700000000000, "did:zid:alice");
+    let s2 = sector_id_for_message(&ch, ENC, 1700000000000, "did:zid:bob");
     assert_ne!(s1, s2);
 }
 
@@ -117,16 +119,16 @@ fn sector_id_for_message_differs_by_sender() {
 fn sector_id_for_message_differs_by_channel() {
     let ch1 = ChannelId::from_str_id("general");
     let ch2 = ChannelId::from_str_id("random");
-    let s1 = sector_id_for_message(&ch1, 1700000000000, "did:zid:sender");
-    let s2 = sector_id_for_message(&ch2, 1700000000000, "did:zid:sender");
+    let s1 = sector_id_for_message(&ch1, ENC, 1700000000000, "did:zid:sender");
+    let s2 = sector_id_for_message(&ch2, ENC, 1700000000000, "did:zid:sender");
     assert_ne!(s1, s2);
 }
 
 #[test]
 fn sector_id_for_message_differs_from_channel_sector() {
     let ch = ChannelId::from_str_id("general");
-    let channel_sid = sector_id_for_channel(&ch);
-    let msg_sid = sector_id_for_message(&ch, 0, "");
+    let channel_sid = sector_id_for_channel(&ch, ENC);
+    let msg_sid = sector_id_for_message(&ch, ENC, 0, "");
     assert_ne!(channel_sid, msg_sid);
 }
 
@@ -180,4 +182,25 @@ fn zmessage_encoding_has_exactly_the_schema_fields() {
 fn interlink_v2_descriptor_has_proof_system() {
     let desc = InterlinkDescriptor::v2();
     assert_eq!(desc.proof_system, Some(ProofSystem::Groth16));
+}
+
+#[test]
+fn channel_sector_differs_by_mode() {
+    let ch = ChannelId::from_str_id("general");
+    assert_ne!(
+        sector_id_for_channel(&ch, ChannelMode::Encrypted),
+        sector_id_for_channel(&ch, ChannelMode::Public)
+    );
+    assert_eq!(
+        ch.sector_id(ChannelMode::Public),
+        sector_id_for_channel(&ch, ChannelMode::Public)
+    );
+}
+
+#[test]
+fn message_sector_differs_by_mode() {
+    let ch = ChannelId::from_str_id("general");
+    let enc = sector_id_for_message(&ch, ChannelMode::Encrypted, 1, "did:zid:a");
+    let public = sector_id_for_message(&ch, ChannelMode::Public, 1, "did:zid:a");
+    assert_ne!(enc, public);
 }

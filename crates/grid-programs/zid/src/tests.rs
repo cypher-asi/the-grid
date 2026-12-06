@@ -1,4 +1,5 @@
-use crate::zid::{ZidDescriptor, ZidMessage};
+use crate::zid::{sector_id_for_owner, ZidDescriptor, ZidMessage};
+use sha2::{Digest, Sha256};
 
 #[test]
 fn zid_program_id_deterministic() {
@@ -99,4 +100,12 @@ fn owner_message(seed: u8) -> ZidMessage {
         display_name: Some("Alice".into()),
         timestamp_ms: 1_700_000_000_000,
     }
+}
+
+#[test]
+fn owner_sector_is_the_program_store_key_hash() {
+    let did = "did:zid:abc";
+    let expected = Sha256::digest(format!("did/{did}").as_bytes());
+    assert_eq!(sector_id_for_owner(did).as_bytes(), expected.as_slice());
+    assert_ne!(sector_id_for_owner(did), sector_id_for_owner("did:zid:abd"));
 }

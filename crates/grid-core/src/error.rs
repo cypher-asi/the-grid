@@ -4,6 +4,14 @@ use thiserror::Error;
 /// Wire-safe error code for protocol messages.
 ///
 /// A subset of [`GridError`] that can be serialized in protocol responses.
+///
+/// Append rejections map as follows: the program is not served, the sector
+/// is filtered or the channel mode is not allowed: `PolicyReject`; the
+/// writer signature is missing, malformed or wrong, or the write policy
+/// does not let this writer write here: `WriterUnauthorized`; the entry is
+/// too large, violates the program's field schema or is a public entry
+/// carrying a shape proof: `InvalidPayload`; a required shape proof is
+/// missing or wrong: `ProofInvalid`; over quota: `StorageFull`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ErrorCode {
     StorageFull,
@@ -15,6 +23,9 @@ pub enum ErrorCode {
     SlotOccupied,
     BatchTooLarge,
     ConditionFailed,
+    /// The append's writer signature is missing or invalid, or the
+    /// program's write policy does not allow this writer.
+    WriterUnauthorized,
 }
 
 impl fmt::Display for ErrorCode {
@@ -29,6 +40,7 @@ impl fmt::Display for ErrorCode {
             Self::SlotOccupied => f.write_str("slot occupied"),
             Self::BatchTooLarge => f.write_str("batch too large"),
             Self::ConditionFailed => f.write_str("condition failed"),
+            Self::WriterUnauthorized => f.write_str("writer unauthorized"),
         }
     }
 }
@@ -63,6 +75,8 @@ pub enum GridError {
     InvalidPayload(String),
     #[error("program mismatch")]
     ProgramMismatch,
+    #[error("writer unauthorized")]
+    WriterUnauthorized,
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("encode error: {0}")]
@@ -85,6 +99,7 @@ impl From<ErrorCode> for GridError {
             ErrorCode::SlotOccupied => Self::InvalidPayload("slot occupied".into()),
             ErrorCode::BatchTooLarge => Self::InvalidPayload("batch too large".into()),
             ErrorCode::ConditionFailed => Self::InvalidPayload("condition failed".into()),
+            ErrorCode::WriterUnauthorized => Self::WriterUnauthorized,
         }
     }
 }
@@ -99,6 +114,7 @@ impl GridError {
             Self::NotFound => Some(ErrorCode::NotFound),
             Self::InvalidPayload(_) => Some(ErrorCode::InvalidPayload),
             Self::ProgramMismatch => Some(ErrorCode::ProgramMismatch),
+            Self::WriterUnauthorized => Some(ErrorCode::WriterUnauthorized),
             _ => None,
         }
     }
@@ -185,6 +201,10 @@ mod tests {
         assert_eq!(ErrorCode::SlotOccupied.to_string(), "slot occupied");
         assert_eq!(ErrorCode::BatchTooLarge.to_string(), "batch too large");
         assert_eq!(ErrorCode::ConditionFailed.to_string(), "condition failed");
+        assert_eq!(
+            ErrorCode::WriterUnauthorized.to_string(),
+            "writer unauthorized"
+        );
     }
 
     #[test]
@@ -201,6 +221,7 @@ mod tests {
             ErrorCode::PolicyReject,
             ErrorCode::NotFound,
             ErrorCode::ProgramMismatch,
+            ErrorCode::WriterUnauthorized,
         ];
         for code in codes {
             let err = GridError::from(code);

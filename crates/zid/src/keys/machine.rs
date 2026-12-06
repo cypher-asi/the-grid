@@ -13,7 +13,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::error::CryptoError;
 use crate::fingerprint::Fingerprint;
 use crate::keys::capabilities::MachineKeyCapabilities;
-use crate::keys::identity::fingerprint_of;
+use crate::keys::identity::{fingerprint_of, IdentityVerifyingKey};
 use crate::ops::encapsulation::ML_KEM_1024_ENCAPSULATION_KEY_LEN;
 use crate::ops::signing::{
     decode_verifying_key, encode_verifying_key, ml_dsa_keypair_from_seed, ml_dsa_sign,
@@ -128,6 +128,13 @@ impl MachinePublicKey {
     /// `did:zid:` DID of the ML-DSA-87 verifying key.
     pub fn did(&self) -> String {
         self.fingerprint().to_did()
+    }
+
+    /// The ML-DSA-87 verifying key in the [`IdentityVerifyingKey`] encoding,
+    /// so signatures by this machine verify, and fingerprint, exactly like
+    /// identity signatures.
+    pub fn signing_key(&self) -> IdentityVerifyingKey {
+        IdentityVerifyingKey::from_ml_dsa(self.ml_dsa.clone())
     }
 
     /// Raw FIPS 204 ML-DSA-87 verifying key (2 592 bytes).

@@ -1,5 +1,8 @@
+use ciborium::Value;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use crate::GridError;
 
 /// CBOR major type classification for field-shape validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +48,84 @@ impl FieldSchema {
         let bytes = crate::encode_canonical(self).expect("FieldSchema is always serializable");
         Sha256::digest(&bytes).into()
     }
+
+    /// Check a plaintext CBOR entry against this schema.
+    ///
+    /// The entry must be exactly one CBOR map (no trailing bytes) whose keys
+    /// are distinct text strings, each declared by the schema. Every
+    /// non-optional field must be present. Each value must have its field's
+    /// [`CborType`]; an optional field may also be absent or `null`.
+    pub fn validate_cbor(&self, bytes: &[u8]) -> Result<(), GridError> {
+        let value: Value = crate::decode_cbor_lenient(bytes)?;
+        let Value::Map(entries) = value else {
+            return Err(schema_error("entry is not a CBOR map"));
+        };
+        let mut seen: Vec<&str> = Vec::with_capacity(entries.len());
+        for (key, value) in &entries {
+            let Value::Text(key) = key else {
+                return Err(schema_error("map key is not a text string"));
+            };
+            if seen.contains(&key.as_str()) {
+                return Err(schema_error(&format!("duplicate key {key:?}")));
+            }
+            seen.push(key);
+            let field = self
+                .fields
+                .iter()
+                .find(|f| f.key == *key)
+                .ok_or_else(|| schema_error(&format!("undeclared key {key:?}")))?;
+            field.check_value(value)?;
+        }
+        match self
+            .fields
+            .iter()
+            .find(|f| !f.optional && !seen.contains(&f.key.as_str()))
+        {
+            Some(missing) => Err(schema_error(&format!(
+                "missing required key {:?}",
+                missing.key
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
+impl FieldDef {
+    fn check_value(&self, value: &Value) -> Result<(), GridError> {
+        if self.optional && value.is_null() {
+            return Ok(());
+        }
+        if self.value_type.matches(value) {
+            Ok(())
+        } else {
+            Err(schema_error(&format!(
+                "key {:?} is not of type {:?}",
+                self.key, self.value_type
+            )))
+        }
+    }
+}
+
+impl CborType {
+    /// Whether `value` is of this CBOR type. Tagged values and floats match
+    /// no type.
+    fn matches(self, value: &Value) -> bool {
+        match (self, value) {
+            (Self::UnsignedInt, Value::Integer(i)) => i128::from(*i) >= 0,
+            (Self::NegativeInt, Value::Integer(i)) => i128::from(*i) < 0,
+            (Self::ByteString, Value::Bytes(_))
+            | (Self::TextString, Value::Text(_))
+            | (Self::Array, Value::Array(_))
+            | (Self::Map, Value::Map(_))
+            | (Self::Bool, Value::Bool(_))
+            | (Self::Null, Value::Null) => true,
+            _ => false,
+        }
+    }
+}
+
+fn schema_error(detail: &str) -> GridError {
+    GridError::InvalidPayload(format!("schema violation: {detail}"))
 }
 
 /// Proof system selector for per-program verification.
@@ -130,5 +211,107 @@ mod tests {
         let n_bytes = crate::encode_canonical(&none).expect("encode None");
         let n_decoded: ProofSystem = crate::decode_canonical(&n_bytes).expect("decode None");
         assert_eq!(none, n_decoded);
+    }
+
+    fn chat_schema() -> FieldSchema {
+        let field = |key: &str, value_type, optional| FieldDef {
+            key: key.into(),
+            value_type,
+            optional,
+        };
+        FieldSchema {
+            program_name: "chat".into(),
+            version: 1,
+            fields: vec![
+                field("text", CborType::TextString, false),
+                field("n", CborType::UnsignedInt, false),
+                field("blob", CborType::ByteString, true),
+            ],
+        }
+    }
+
+    fn encode(value: &Value) -> Vec<u8> {
+        let mut buf = Vec::new();
+        ciborium::into_writer(value, &mut buf).expect("encode");
+        buf
+    }
+
+    fn map(pairs: Vec<(Value, Value)>) -> Vec<u8> {
+        encode(&Value::Map(pairs))
+    }
+
+    fn text(s: &str) -> Value {
+        Value::Text(s.into())
+    }
+
+    #[test]
+    fn validate_cbor_accepts_conforming_entries() {
+        let schema = chat_schema();
+        let accepted = [
+            map(vec![
+                (text("text"), text("hi")),
+                (text("n"), Value::from(3u8)),
+            ]),
+            map(vec![
+                (text("n"), Value::from(0u8)),
+                (text("text"), text("")),
+                (text("blob"), Value::Bytes(vec![1, 2])),
+            ]),
+            map(vec![
+                (text("text"), text("x")),
+                (text("n"), Value::from(1u8)),
+                (text("blob"), Value::Null),
+            ]),
+        ];
+        for bytes in accepted {
+            schema.validate_cbor(&bytes).expect("valid entry");
+        }
+    }
+
+    #[test]
+    fn validate_cbor_rejects_violations() {
+        let schema = chat_schema();
+        let ok = || vec![(text("text"), text("hi")), (text("n"), Value::from(1u8))];
+        let with = |extra: (Value, Value)| {
+            let mut pairs = ok();
+            pairs.push(extra);
+            map(pairs)
+        };
+        let mut trailing = map(ok());
+        trailing.push(0x00);
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            ("not a map", encode(&text("hi"))),
+            ("empty input", Vec::new()),
+            ("trailing bytes", trailing),
+            ("undeclared key", with((text("extra"), Value::from(1u8)))),
+            ("duplicate key", with((text("n"), Value::from(2u8)))),
+            ("non-text key", with((Value::from(1u8), Value::from(1u8)))),
+            ("missing required", map(vec![(text("text"), text("hi"))])),
+            (
+                "wrong type",
+                map(vec![
+                    (text("text"), Value::from(1u8)),
+                    (text("n"), Value::from(1u8)),
+                ]),
+            ),
+            (
+                "negative for unsigned",
+                map(vec![
+                    (text("text"), text("a")),
+                    (text("n"), Value::from(-1i8)),
+                ]),
+            ),
+            (
+                "null for required",
+                map(vec![
+                    (text("text"), Value::Null),
+                    (text("n"), Value::from(1u8)),
+                ]),
+            ),
+            ("wrong optional type", with((text("blob"), text("no")))),
+        ];
+        for (name, bytes) in cases {
+            assert!(schema.validate_cbor(&bytes).is_err(), "{name}");
+        }
     }
 }

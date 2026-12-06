@@ -2838,6 +2838,7 @@ dependencies = [
  "grid-core",
  "serde",
  "serde_bytes",
+ "sha2",
  "zid",
 ]
 

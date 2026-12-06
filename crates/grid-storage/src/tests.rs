@@ -235,3 +235,59 @@ fn program_size_bytes_sums_entries_per_program() {
     assert_eq!(db.program_size_bytes(&other).expect("size"), 10);
     assert_eq!(db.program_size_bytes(&below).expect("size"), 2);
 }
+
+#[test]
+fn writers_are_stored_per_entry_and_survive_reopen() {
+    let dir = TempDir::new().expect("tempdir");
+    let pid = test_pid();
+    let sid = test_sid();
+    {
+        let db = RocksStorage::open(StorageConfig::new(dir.path())).expect("open");
+        let index = db.append(&pid, &sid, b"entry").expect("append");
+        assert_eq!(db.get_writer(&pid, &sid, index).expect("get"), None);
+        db.store_writer(&pid, &sid, index, b"writer-0")
+            .expect("store");
+        db.store_writer(&pid, &sid, 5, b"writer-5").expect("store");
+    }
+    let db = RocksStorage::open(StorageConfig::new(dir.path())).expect("reopen");
+    assert_eq!(
+        db.get_writer(&pid, &sid, 0).expect("get"),
+        Some(b"writer-0".to_vec())
+    );
+    assert_eq!(
+        db.get_writer(&pid, &sid, 5).expect("get"),
+        Some(b"writer-5".to_vec())
+    );
+    assert_eq!(db.get_writer(&pid, &sid, 1).expect("get"), None);
+    let other_sector = SectorId::from_bytes(vec![0xBB; 32]);
+    assert_eq!(db.get_writer(&pid, &other_sector, 0).expect("get"), None);
+    assert!(db
+        .store_writer(&pid, &SectorId::from_bytes(vec![1; 16]), 0, b"w")
+        .is_err());
+}
+
+#[test]
+fn program_size_bytes_counts_writers() {
+    let (db, _dir) = open_temp_db();
+    let pid = test_pid();
+    let other = ProgramId::from([0x22; 32]);
+    db.append(&pid, &test_sid(), b"12345").expect("append");
+    db.store_writer(&pid, &test_sid(), 0, b"1234567")
+        .expect("writer");
+    db.store_writer(&other, &test_sid(), 0, b"123")
+        .expect("writer");
+
+    assert_eq!(db.program_size_bytes(&pid).expect("size"), 12);
+    assert_eq!(db.program_size_bytes(&other).expect("size"), 3);
+}
+
+#[test]
+fn read_log_indexed_reports_sparse_indexes() {
+    let (db, _dir) = open_temp_db();
+    let pid = test_pid();
+    let sid = test_sid();
+    assert!(db.insert_at(&pid, &sid, 2, b"two").expect("insert"));
+    assert!(db.insert_at(&pid, &sid, 7, b"seven").expect("insert"));
+    let entries = db.read_log_indexed(&pid, &sid, 0, 10).expect("read");
+    assert_eq!(entries, vec![(2, b"two".to_vec()), (7, b"seven".to_vec())]);
+}

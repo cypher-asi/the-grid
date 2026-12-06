@@ -1,9 +1,28 @@
-use grid_core::{CborType, FieldDef, FieldSchema, GridError, ProgramId, ProofSystem};
+use grid_core::{CborType, FieldDef, FieldSchema, GridError, ProgramId, ProofSystem, SectorId};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use zid::{Fingerprint, IdentityVerifyingKey};
 
 /// Maximum input size for ZID decode operations (64 KiB).
 const MAX_INPUT_SIZE: usize = 64 * 1024;
+
+/// Prefix of the key a ZID record is stored under (`did/<did>`).
+const OWNER_KEY_PREFIX: &[u8] = b"did/";
+
+/// The sector that holds the ZID records of `did`:
+/// `SHA-256("did/" || did)`.
+///
+/// This is the sector `grid_service::ProgramStore` uses for the key
+/// `did/<did>` (it maps a key to `SHA-256(key)`), so the identity service
+/// resolves a DID from it. The zode's owner-only write policy lets only the
+/// writer whose fingerprint DID is `did` append here.
+pub fn sector_id_for_owner(did: &str) -> SectorId {
+    let mut hasher = Sha256::new();
+    hasher.update(OWNER_KEY_PREFIX);
+    hasher.update(did.as_bytes());
+    let hash: [u8; 32] = hasher.finalize().into();
+    SectorId::from_bytes(hash.to_vec())
+}
 
 /// ZID (Zero Identity) program descriptor.
 ///

@@ -46,6 +46,17 @@ pub trait SectorStore {
         max_entries: usize,
     ) -> Result<Vec<Vec<u8>>, StorageError>;
 
+    /// Like [`read_log`](Self::read_log) but returns `(index, entry)` pairs,
+    /// so callers can track progress, and look up per-entry data such as
+    /// writers, in sparse logs whose entries do not start at `from_index`.
+    fn read_log_indexed(
+        &self,
+        program_id: &ProgramId,
+        sector_id: &SectorId,
+        from_index: u64,
+        max_entries: usize,
+    ) -> Result<Vec<(u64, Vec<u8>)>, StorageError>;
+
     /// Return the logical length of the sector log (max stored index + 1).
     fn log_length(&self, program_id: &ProgramId, sector_id: &SectorId)
         -> Result<u64, StorageError>;
@@ -59,8 +70,9 @@ pub trait SectorStore {
     /// List all sector IDs stored for a given program.
     fn list_sectors(&self, program_id: &ProgramId) -> Result<Vec<SectorId>, StorageError>;
 
-    /// Total size in bytes of the log entries stored for a program, across
-    /// all of its sectors. Proofs are not counted.
+    /// Total size in bytes of the log entries and their writer signatures
+    /// stored for a program, across all of its sectors. Proofs are not
+    /// counted.
     ///
     /// Used to enforce per-program storage quotas. There is deliberately no
     /// default implementation: a store that cannot report usage must say so
@@ -75,6 +87,24 @@ pub trait SectorStore {
         index: u64,
         proof: &[u8],
     ) -> Result<(), StorageError>;
+
+    /// Persist the encoded writer signature of a sector log entry. Same key
+    /// layout as the entries.
+    fn store_writer(
+        &self,
+        program_id: &ProgramId,
+        sector_id: &SectorId,
+        index: u64,
+        writer: &[u8],
+    ) -> Result<(), StorageError>;
+
+    /// Retrieve the encoded writer signature of a sector log entry, if any.
+    fn get_writer(
+        &self,
+        program_id: &ProgramId,
+        sector_id: &SectorId,
+        index: u64,
+    ) -> Result<Option<Vec<u8>>, StorageError>;
 
     /// Read a single entry at a specific index. Returns `None` if no entry
     /// exists at that index.

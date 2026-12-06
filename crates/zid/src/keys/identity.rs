@@ -73,6 +73,11 @@ impl IdentityVerifyingKey {
     /// Length of the encoding returned by [`to_bytes`](Self::to_bytes).
     pub const ENCODED_LEN: usize = 1 + SignatureAlgorithm::MlDsa87.verifying_key_len();
 
+    /// Wrap a raw ML-DSA-87 verifying key (used for machine signing keys).
+    pub(crate) fn from_ml_dsa(key: VerifyingKey<MlDsa87>) -> Self {
+        Self { key }
+    }
+
     /// Verify an ML-DSA-87 signature over `msg`.
     pub fn verify(&self, msg: &[u8], sig: &Signature) -> Result<(), CryptoError> {
         ml_dsa_verify(&self.key, msg, sig)

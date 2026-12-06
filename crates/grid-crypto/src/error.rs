@@ -32,6 +32,12 @@ pub enum CryptoError {
     /// A key envelope entry has a malformed field.
     #[error("malformed key envelope: {0}")]
     MalformedEnvelope(&'static str),
+    /// An append's writer key or signature does not decode.
+    #[error("malformed writer signature: {0}")]
+    MalformedWriter(&'static str),
+    /// An append's writer signature does not verify under the writer key.
+    #[error("writer signature invalid")]
+    WriterSignatureInvalid,
     /// Error from the underlying `zid` crate.
     #[error("zid: {0}")]
     Neural(#[from] zid::CryptoError),

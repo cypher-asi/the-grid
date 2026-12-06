@@ -1,4 +1,6 @@
-use grid_core::{CborType, FieldDef, FieldSchema, GridError, ProgramId, ProofSystem, SectorId};
+use grid_core::{
+    CborType, ChannelMode, FieldDef, FieldSchema, GridError, ProgramId, ProofSystem, SectorId,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -105,6 +107,10 @@ impl InterlinkDescriptor {
 ///
 /// Chat messages use per-message sectors via [`sector_id_for_message`].
 /// The legacy per-channel sector ID is retained for non-chat uses.
+///
+/// A channel is either encrypted or public ([`ChannelMode`]); the mode is
+/// part of every sector id derived for it, so the encrypted and the public
+/// channel of the same name never share a sector.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ChannelId(#[serde(with = "serde_bytes")] Vec<u8>);
@@ -122,21 +128,20 @@ impl ChannelId {
         &self.0
     }
 
-    /// Derive the SectorId for this channel.
-    ///
-    /// `SectorId = SHA-256("interlink/channel/" || channel_id_bytes)`.
-    pub fn sector_id(&self) -> SectorId {
-        sector_id_for_channel(self)
+    /// Derive the SectorId of this channel in `mode`; see
+    /// [`sector_id_for_channel`].
+    pub fn sector_id(&self, mode: ChannelMode) -> SectorId {
+        sector_id_for_channel(self, mode)
     }
 }
 
-/// Derive a deterministic SectorId from a ChannelId.
+/// Derive a deterministic SectorId for a channel in a given mode.
 ///
-/// Uses `SHA-256("interlink/channel/" || channel_id_bytes)` to produce a
-/// fixed-size sector identifier.
-pub fn sector_id_for_channel(channel_id: &ChannelId) -> SectorId {
+/// `SHA-256("interlink/channel/" || mode (1) || channel_id_bytes)`.
+pub fn sector_id_for_channel(channel_id: &ChannelId, mode: ChannelMode) -> SectorId {
     let mut hasher = Sha256::new();
     hasher.update(CHANNEL_SECTOR_PREFIX);
+    hasher.update([mode.as_u8()]);
     hasher.update(channel_id.as_bytes());
     let hash: [u8; 32] = hasher.finalize().into();
     SectorId::from_bytes(hash.to_vec())
@@ -144,15 +149,18 @@ pub fn sector_id_for_channel(channel_id: &ChannelId) -> SectorId {
 
 /// Derive a unique write-once SectorId for a single chat message.
 ///
-/// `SHA-256("interlink/msg/" || channel_id || "/" || timestamp_ms_le || "/" || sender_did)`.
-/// Practically collision-free: unique per sender per millisecond per channel.
+/// `SHA-256("interlink/msg/" || mode (1) || channel_id || "/" ||
+/// timestamp_ms_le || "/" || sender_did)`. Practically collision-free:
+/// unique per sender per millisecond per channel and mode.
 pub fn sector_id_for_message(
     channel_id: &ChannelId,
+    mode: ChannelMode,
     timestamp_ms: u64,
     sender_did: &str,
 ) -> SectorId {
     let mut hasher = Sha256::new();
     hasher.update(MESSAGE_SECTOR_PREFIX);
+    hasher.update([mode.as_u8()]);
     hasher.update(channel_id.as_bytes());
     hasher.update(b"/");
     hasher.update(timestamp_ms.to_le_bytes());
