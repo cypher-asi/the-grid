@@ -1,5 +1,7 @@
 # The Grid v0.1.0 — Zode CLI (console-only)
 
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
+
 ## Purpose
 
 The **zode-cli** crate provides a **console-only** Zode experience: CLI/TUI for status, datastore traversal, peers, live log, and Zode info. It runs the Zode in console only (e.g. binary `zode` or `zode-cli`). It does **not** touch RocksDB directly—all data comes from the Zode library (shared state, in-process API, or future RPC).

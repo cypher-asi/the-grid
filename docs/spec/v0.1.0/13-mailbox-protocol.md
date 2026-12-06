@@ -1,5 +1,7 @@
 # The Grid v0.1.0 — Sector Protocol
 
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
+
 ## Purpose
 
 This document specifies the **sector protocol**, a metadata-private storage layer for the Grid. The sector protocol reduces the Zode to an opaque key-value store scoped by program. Clients derive deterministic sector IDs via HKDF and store encrypted blobs. The Zode sees only `(program_id, sector_id, encrypted_blob)` — it cannot determine who wrote a blob, who can read it, or which blobs are related.

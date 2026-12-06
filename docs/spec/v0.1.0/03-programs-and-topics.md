@@ -1,5 +1,7 @@
 # The Grid v0.1.0 — Programs and topics
 
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
+
 ## Purpose
 
 Program identity and topic naming define how storage and subscriptions are scoped. Zodes subscribe to one or more **program topics** and serve store/fetch only for those programs. This document defines `ProgramDescriptor`, `program_id`, and `topic` format.

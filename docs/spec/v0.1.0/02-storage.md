@@ -1,5 +1,7 @@
 # The Grid v0.1.0 — Storage
 
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
+
 ## Purpose
 
 RocksDB is the **mandatory** storage engine for the Grid v0.1.0. All access to RocksDB is abstracted behind the `grid-storage` crate; no other crate may use RocksDB directly. This document defines the abstraction, key/value schemas, config, and isolation (namespaces, column families).

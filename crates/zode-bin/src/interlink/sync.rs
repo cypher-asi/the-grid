@@ -1,18 +1,21 @@
-//! Reading the Interlink sector: live polling, history paging and catch-up
-//! from peers. Every entry's writer signature is checked before display.
+//! Reading an Interlink channel sector: live polling, history paging and
+//! catch-up from peers. Every entry's writer signature is checked before
+//! display; entries of encrypted channels are decrypted with the channel
+//! key first.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use grid_core::{
-    ProgramId, SectorId, SectorLogLengthRequest, SectorReadLogRequest, SectorRequest,
+    ChannelMode, ProgramId, SectorId, SectorLogLengthRequest, SectorReadLogRequest, SectorRequest,
     SectorResponse,
 };
 use grid_storage::{RocksStorage, SectorStore};
 use tracing::{info, warn};
 
-use crate::interlink_auth::{decode_writer, message_status, INTERLINK_MODE};
-use crate::state::{DisplayMessage, InterlinkUpdate, SignatureStatus};
+use super::codec::{decode_entry, EntryCodec};
+use super::state::InterlinkUpdate;
+use crate::state::DisplayMessage;
 
 pub(super) const INITIAL_PAGE_SIZE: u64 = 50;
 pub(super) const POLL_BATCH_SIZE: usize = 8;
@@ -25,6 +28,7 @@ const HISTORY_PAGE_SIZE: usize = 50;
 /// Decode the entry at `index` and check it against its stored writer.
 fn display_entry(
     storage: &RocksStorage,
+    codec: &EntryCodec,
     program_id: &ProgramId,
     sector_id: &SectorId,
     index: u64,
@@ -33,21 +37,8 @@ fn display_entry(
     let stored = storage
         .get_writer(program_id, sector_id, index)
         .map_err(|e| format!("Read writer: {e}"))?;
-    let (msg, status) = match stored.as_deref().map(decode_writer) {
-        None => message_status(entry, None, program_id, sector_id),
-        Some(Ok(writer)) => message_status(entry, Some(&writer), program_id, sector_id),
-        Some(Err(_)) => {
-            let (msg, _) = message_status(entry, None, program_id, sector_id);
-            (msg, SignatureStatus::Failed)
-        }
-    };
-    let msg = msg.ok_or_else(|| format!("Entry {index} is not an Interlink message"))?;
-    Ok(DisplayMessage {
-        sender: msg.sender_did,
-        content: msg.content,
-        timestamp_ms: msg.timestamp_ms,
-        signature_status: status,
-    })
+    decode_entry(codec, entry, stored.as_deref(), program_id, sector_id)
+        .map_err(|e| format!("Entry {index}: {e}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -58,6 +49,7 @@ fn display_entry(
 /// chronological order along with the new earliest index.
 pub(super) fn load_older_messages(
     storage: &Arc<RocksStorage>,
+    codec: &EntryCodec,
     program_id: &ProgramId,
     sector_id: &SectorId,
     before_index: u64,
@@ -66,12 +58,13 @@ pub(super) fn load_older_messages(
         return (Vec::new(), 0);
     }
     let start = before_index.saturating_sub(HISTORY_PAGE_SIZE as u64);
-    let msgs = read_range(storage, program_id, sector_id, start, before_index);
+    let msgs = read_range(storage, codec, program_id, sector_id, start, before_index);
     (msgs, start)
 }
 
 fn read_range(
     storage: &RocksStorage,
+    codec: &EntryCodec,
     program_id: &ProgramId,
     sector_id: &SectorId,
     from: u64,
@@ -94,7 +87,7 @@ fn read_range(
             if *index >= to {
                 break;
             }
-            if let Ok(msg) = display_entry(storage, program_id, sector_id, *index, entry) {
+            if let Ok(msg) = display_entry(storage, codec, program_id, sector_id, *index, entry) {
                 if seen.insert(msg.dedup_hash()) {
                     messages.push(msg);
                 }
@@ -111,6 +104,7 @@ fn read_range(
 
 pub(super) async fn poll_new_entries(
     storage: &Arc<RocksStorage>,
+    codec: &EntryCodec,
     program_id: &ProgramId,
     sector_id: &SectorId,
     known_len: u64,
@@ -133,7 +127,7 @@ pub(super) async fn poll_new_entries(
     let mut display = Vec::new();
     let mut first_error = None;
     for (index, entry) in &indexed {
-        match display_entry(storage, program_id, sector_id, *index, entry) {
+        match display_entry(storage, codec, program_id, sector_id, *index, entry) {
             Ok(msg) => display.push(msg),
             Err(e) if first_error.is_none() => first_error = Some(e),
             Err(_) => {}
@@ -161,6 +155,7 @@ pub(super) async fn interlink_catchup(
     zode: &Arc<zode::Zode>,
     program_id: ProgramId,
     sector_id: &SectorId,
+    mode: ChannelMode,
 ) -> Result<u64, String> {
     const BATCH_SIZE: u32 = 64;
 
@@ -219,7 +214,7 @@ pub(super) async fn interlink_catchup(
             let idx = cursor + i as u64;
             let writer = resp.writers.get(i).and_then(Option::as_ref);
             let Some(writer) = writer.filter(|w| {
-                grid_crypto::verify_append(w, &program_id, sector_id, INTERLINK_MODE, entry).is_ok()
+                grid_crypto::verify_append(w, &program_id, sector_id, mode, entry).is_ok()
             }) else {
                 rejected += 1;
                 continue;

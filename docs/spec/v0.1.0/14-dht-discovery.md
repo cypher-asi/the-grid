@@ -1,5 +1,7 @@
 # The Grid v0.1.0 — Kademlia DHT Peer Discovery
 
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
+
 ## Purpose
 
 [12-protocol](12-protocol.md) defines peer discovery via bootstrap peers only. This works for small, manually-configured networks but does not scale: each node must be told about every peer it should connect to, and there is no automatic propagation of new peers through the network.

@@ -1,5 +1,7 @@
 # The Grid v0.1.0 — Sector Append Protocol
 
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
+
 Replaces the key-value sector protocol (13-sector-requirements) with an
 append-only log model. No backward compatibility with v1 blob put/get.
 
@@ -158,32 +160,6 @@ Unsubscribed sectors are silently dropped.
 - `StorageError::SlotOccupied`, `StorageError::ConditionFailed`.
 - `overwrite` / `expected_hash` fields (no CAS semantics).
 
+## Writer signatures and channel modes
 
-## Writer signatures and channel modes (PQ hardening Phase 3)
-
-Every `SectorAppendRequest`, `SectorBatchAppendEntry` and `GossipSectorAppend` has two more
-fields:
-
-- `mode`: `1` = encrypted (ciphertext under a channel key, may carry a shape proof), `2` = public
-  (plaintext canonical CBOR, never carries a shape proof). A channel's mode is fixed and is part of
-  its sector ids.
-- `writer` (optional on the wire): `{ key, signature }`, the writer's encoded ML-DSA-87 verifying
-  key and its signature over
-  `"grid:append:v1" || program_id (32) || mode (1) || u64 BE len || sector_id || u64 BE len || entry`.
-
-The zode checks each append in this order, refusing with the error code shown:
-
-1. Program served and sector allowed (`PolicyReject`), entry size (`InvalidPayload`).
-2. Mode allowed by the program (`PolicyReject`).
-3. Writer signature present and valid (`WriterUnauthorized`). Appends from the network, RPC and
-   all gossip must carry one. Services inside the node may omit it until the node holds its own
-   ML-DSA key (Phase 4); a writer they attach is still checked.
-4. Write policy (`WriterUnauthorized`): `Authenticated` lets any valid writer write;
-   `OwnerOnly` (ZID) requires `sector_id = SHA-256("did/" || writer DID)` and, for a public
-   record, `owner_did` equal to the writer with a matching `owner_key`.
-5. Encrypted entries: the shape proof the program requires (`ProofInvalid`). Public entries: no
-   proof and a match with one of the program's field schemas (`InvalidPayload`).
-6. Per-program quota, counting the entry plus its stored writer (`StorageFull`).
-
-`SectorReadLogResponse.writers` lists the writer of each returned entry (parallel to `entries`;
-omitted when no entry has one), so readers can verify entries themselves.
+Moved to [v0.3.0/sector-protocol.md](../v0.3.0/sector-protocol.md).

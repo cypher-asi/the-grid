@@ -1,11 +1,6 @@
 # The Grid v0.1.0 — Protocol (v1)
 
-> **Changed in PQ hardening Phase 3.** Every sector append (direct, batch and gossip) carries a
-> `mode` (`1` = encrypted, `2` = public) and, unless it comes from a service inside the receiving
-> node, an ML-DSA-87 writer signature. ReadLog returns the writers. See
-> [16-sector-append-protocol.md](16-sector-append-protocol.md) and the
-> [Phase 3 record](../../security/pq-hardening-plan.md#phase-3-record). Ed25519-based identities and
-> the Ed25519-only verification fallback no longer exist.
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
 
 ## Purpose
 
