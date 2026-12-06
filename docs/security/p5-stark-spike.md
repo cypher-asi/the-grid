@@ -258,13 +258,13 @@ measured on its own). Actual verification is about 12 ms. The prover pays the sa
   - `MAX_BATCH_ENTRIES = 64` and `MAX_BATCH_PAYLOAD_BYTES = 4 MiB` in
     `crates/grid-core/src/sector_protocol.rs` now fit about 16 proofs per batch. Lower the entry cap
     or raise the byte cap.
-  - libz2z's message limit must exceed about 260 KiB per append, including the envelope and two
+  - z2z's message limit must exceed about 260 KiB per append, including the envelope and two
     ML-DSA-87 signatures. The gossip `max_transmit_size` of 2 MiB in grid-net is fine until libp2p
     goes.
   - Decide whether zodes store proofs. Storing one costs about 240 bytes per byte of 1 KB data;
     verifying on ingest and storing only the verdict avoids that.
 - **Verification is a DoS lever.** About 50 ms of CPU per append, mostly the fixed symbolic cost.
-  Verify only after the signature and the per-peer budget checks pass, as libz2z already orders
+  Verify only after the signature and the per-peer budget checks pass, as z2z already orders
   them. Either upstream a cached-degree verify entry point or patch it.
 - **Toolchain.** Plonky3 0.8 is edition 2024 and uses `maybe_uninit_slice`, which is stable since
   Rust 1.93. The workspace builds with 1.90 today, so p5-shape-a must raise the toolchain. The
