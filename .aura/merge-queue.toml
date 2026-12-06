@@ -1,0 +1,5 @@
+# The merge queue's config for this repo (aura-exec-merge-queue,
+# config.rs). The remote's only and default branch is `master`; without
+# this file the queue and git_ship would default to `main`, which does
+# not exist here. Build and test checks are inferred from Cargo.toml.
+target = "master"
