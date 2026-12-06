@@ -24,6 +24,8 @@ pub mod sector;
 
 pub use client::{Client, SdkConfig};
 pub use error::SdkError;
+pub use grid_core::{ChannelMode, WriterSignature};
+pub use grid_crypto::AppendSigner;
 pub use helpers::{
     interlink_descriptor, interlink_descriptor_v2, zid_descriptor, zid_descriptor_v2,
 };
@@ -32,9 +34,10 @@ pub use identity::{
     IdentityBundle, IdentityInfo,
 };
 pub use sector::{
-    sector_append, sector_append_with_proof, sector_decrypt, sector_decrypt_and_verify,
+    sector_append_encrypted, sector_append_public, sector_decrypt, sector_decrypt_and_verify,
     sector_decrypt_poseidon, sector_encrypt, sector_encrypt_and_prove, sector_log_length,
-    sector_read_log, SignatureStatus,
+    sector_read_log, sector_seal, sector_seal_and_prove, sector_verify_public, verify_writer,
+    SectorCiphertext, SignatureStatus,
 };
 
 // Re-export frequently used types so callers don't need extra deps.

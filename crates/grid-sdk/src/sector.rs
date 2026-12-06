@@ -6,6 +6,10 @@ use grid_core::{
 use grid_crypto::{pad_to_bucket, unpad_from_bucket, SectorKey};
 use grid_proof_groth16::Groth16ShapeProver;
 
+use grid_core::{ChannelMode, WriterSignature};
+use grid_crypto::AppendSigner;
+use grid_programs_interlink::ZMessage;
+
 use crate::client::{Client, PendingRequest};
 use crate::error::SdkError;
 
@@ -14,10 +18,29 @@ pub use grid_crypto::{derive_sector_id, CryptoError};
 /// Signature verification result for decrypted messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignatureStatus {
+    /// The writer signature verifies and the writer is the sender.
     Verified,
+    /// The writer signature is invalid or the writer is not the sender.
     Failed,
-    UnknownSender,
+    /// The entry has no writer signature.
     NoSignature,
+}
+
+/// Ciphertext produced by the SDK's encrypt functions. Only this type can be
+/// appended to an encrypted channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectorCiphertext(Vec<u8>);
+
+impl SectorCiphertext {
+    /// The ciphertext bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Take the ciphertext bytes.
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
 }
 
 /// Encrypt plaintext for sector storage: pad → build AAD → encrypt.
@@ -68,6 +91,36 @@ pub fn sector_encrypt_and_prove(
         .map_err(SdkError::Proof)
 }
 
+/// Like [`sector_encrypt`], for appending to an encrypted channel.
+pub fn sector_seal(
+    plaintext: &[u8],
+    sector_key: &SectorKey,
+    program_id: &ProgramId,
+    sector_id: &SectorId,
+) -> Result<SectorCiphertext, SdkError> {
+    sector_encrypt(plaintext, sector_key, program_id, sector_id).map(SectorCiphertext)
+}
+
+/// Like [`sector_encrypt_and_prove`], for appending to an encrypted channel.
+pub fn sector_seal_and_prove(
+    plaintext_cbor: &[u8],
+    sector_key: &SectorKey,
+    program_id: &ProgramId,
+    sector_id: &SectorId,
+    prover: &Groth16ShapeProver,
+    schema: &FieldSchema,
+) -> Result<(SectorCiphertext, ShapeProof), SdkError> {
+    let (ciphertext, proof) = sector_encrypt_and_prove(
+        plaintext_cbor,
+        sector_key,
+        program_id,
+        sector_id,
+        prover,
+        schema,
+    )?;
+    Ok((SectorCiphertext(ciphertext), proof))
+}
+
 /// Decrypt Poseidon sponge ciphertext.
 pub fn sector_decrypt_poseidon(
     ciphertext: &[u8],
@@ -82,58 +135,138 @@ pub fn sector_decrypt_poseidon(
     Ok(plaintext)
 }
 
-/// Decrypt Poseidon ciphertext and decode the Interlink message.
+/// Check an entry's writer signature and that the writer is the message's
+/// claimed sender.
 ///
-/// Messages no longer carry an inner signature (an ML-DSA-87 signature
-/// does not fit the proof bucket), so the status is always
-/// [`SignatureStatus::NoSignature`] here.
-// p3-write-auth: the ML-DSA-87 writer signature on the sector append
-// replaces the inner message signature.
-pub fn sector_decrypt_and_verify<F>(
+/// [`SignatureStatus::Verified`] when the signature verifies over exactly
+/// these inputs and the writer's DID equals `sender_did`;
+/// [`SignatureStatus::Failed`] when it does not; [`SignatureStatus::NoSignature`]
+/// without a writer.
+pub fn verify_writer(
+    writer: Option<&WriterSignature>,
+    program_id: &ProgramId,
+    sector_id: &SectorId,
+    mode: ChannelMode,
+    entry: &[u8],
+    sender_did: &str,
+) -> SignatureStatus {
+    let Some(writer) = writer else {
+        return SignatureStatus::NoSignature;
+    };
+    match grid_crypto::verify_append(writer, program_id, sector_id, mode, entry) {
+        Ok(fingerprint) if fingerprint.matches_did(sender_did).is_ok() => SignatureStatus::Verified,
+        _ => SignatureStatus::Failed,
+    }
+}
+
+/// Decrypt an encrypted Interlink entry and check its writer against the
+/// message's sender.
+pub fn sector_decrypt_and_verify(
     ciphertext: &[u8],
+    writer: Option<&WriterSignature>,
     sector_key: &SectorKey,
     program_id: &ProgramId,
     sector_id: &SectorId,
-    _resolve_key: F,
-) -> Result<(Vec<u8>, SignatureStatus), SdkError>
-where
-    F: FnOnce(&str) -> Option<zid::IdentityVerifyingKey>,
-{
+) -> Result<(ZMessage, SignatureStatus), SdkError> {
     let plaintext = sector_decrypt_poseidon(ciphertext, sector_key, program_id, sector_id)?;
-    let _msg: grid_programs_interlink::ZMessage =
-        grid_core::decode_canonical(&plaintext).map_err(SdkError::Core)?;
-    Ok((plaintext, SignatureStatus::NoSignature))
+    let msg = ZMessage::decode_canonical(&plaintext).map_err(SdkError::Core)?;
+    let status = verify_writer(
+        writer,
+        program_id,
+        sector_id,
+        ChannelMode::Encrypted,
+        ciphertext,
+        &msg.sender_did,
+    );
+    Ok((msg, status))
 }
 
-/// Append an entry to a sector log via a connected Zode.
-pub async fn sector_append(
-    client: &Client,
+/// Decode a public Interlink entry and check its writer against the
+/// message's sender.
+pub fn sector_verify_public(
+    entry: &[u8],
+    writer: Option<&WriterSignature>,
     program_id: &ProgramId,
     sector_id: &SectorId,
-    entry: &[u8],
-) -> Result<SectorAppendResponse, SdkError> {
-    sector_append_with_proof(client, program_id, sector_id, entry, None).await
+) -> Result<(ZMessage, SignatureStatus), SdkError> {
+    let msg = ZMessage::decode_canonical(entry).map_err(SdkError::Core)?;
+    let status = verify_writer(
+        writer,
+        program_id,
+        sector_id,
+        ChannelMode::Public,
+        entry,
+        &msg.sender_did,
+    );
+    Ok((msg, status))
 }
 
-/// Append an entry to a sector log with an optional shape proof.
-pub async fn sector_append_with_proof(
+/// Append ciphertext to an encrypted channel, signed by `signer`.
+///
+/// Only [`SectorCiphertext`] (made by the SDK's encrypt functions) is
+/// accepted, so plaintext cannot be sent to an encrypted channel.
+pub async fn sector_append_encrypted(
     client: &Client,
+    signer: &dyn AppendSigner,
     program_id: &ProgramId,
     sector_id: &SectorId,
-    entry: &[u8],
+    ciphertext: &SectorCiphertext,
     shape_proof: Option<ShapeProof>,
 ) -> Result<SectorAppendResponse, SdkError> {
-    let request = SectorRequest::Append(SectorAppendRequest {
+    let request = signed_request(
+        signer,
+        program_id,
+        sector_id,
+        ChannelMode::Encrypted,
+        ciphertext.as_bytes(),
+        shape_proof,
+    )?;
+    send_append(client, request).await
+}
+
+/// Append a plaintext CBOR entry to a public channel, signed by `signer`.
+pub async fn sector_append_public(
+    client: &Client,
+    signer: &dyn AppendSigner,
+    program_id: &ProgramId,
+    sector_id: &SectorId,
+    plaintext_cbor: &[u8],
+) -> Result<SectorAppendResponse, SdkError> {
+    let request = signed_request(
+        signer,
+        program_id,
+        sector_id,
+        ChannelMode::Public,
+        plaintext_cbor,
+        None,
+    )?;
+    send_append(client, request).await
+}
+
+fn signed_request(
+    signer: &dyn AppendSigner,
+    program_id: &ProgramId,
+    sector_id: &SectorId,
+    mode: ChannelMode,
+    entry: &[u8],
+    shape_proof: Option<ShapeProof>,
+) -> Result<SectorAppendRequest, SdkError> {
+    let writer = grid_crypto::sign_append(signer, program_id, sector_id, mode, entry)?;
+    Ok(SectorAppendRequest {
         program_id: *program_id,
         sector_id: sector_id.clone(),
         entry: entry.to_vec(),
         shape_proof,
-        mode: grid_core::ChannelMode::Encrypted,
-        writer: None,
-    });
+        mode,
+        writer: Some(writer),
+    })
+}
 
-    let response = send_sector_request(client, &request).await?;
-    match response {
+async fn send_append(
+    client: &Client,
+    request: SectorAppendRequest,
+) -> Result<SectorAppendResponse, SdkError> {
+    match send_sector_request(client, &SectorRequest::Append(request)).await? {
         SectorResponse::Append(r) => Ok(r),
         _ => Err(SdkError::Other("unexpected sector response variant".into())),
     }
@@ -213,4 +346,78 @@ fn build_sector_aad(program_id: &ProgramId, sector_id: &SectorId) -> Vec<u8> {
     aad.extend_from_slice(program_id.as_bytes());
     aad.extend_from_slice(sector_id.as_bytes());
     aad
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zid::testkit::derive_identity_signing_key_from_seed;
+    use zid::IdentityId;
+
+    fn key(seed: u8) -> zid::IdentitySigningKey {
+        derive_identity_signing_key_from_seed([seed; 32], IdentityId::new([seed; 16])).expect("key")
+    }
+
+    fn message(sender_did: String) -> Vec<u8> {
+        ZMessage {
+            sender_did,
+            channel_id: grid_programs_interlink::ChannelId::from_str_id("c"),
+            content: "hi".into(),
+            timestamp_ms: 1,
+        }
+        .encode_canonical()
+        .expect("encode")
+    }
+
+    #[test]
+    fn public_entry_status_follows_the_writer() {
+        let (pid, sid) = (ProgramId::from([1; 32]), SectorId::from_bytes(vec![2; 32]));
+        let alice = key(1);
+        let entry = message(alice.did());
+        let sign = |k: &zid::IdentitySigningKey, e: &[u8]| {
+            grid_crypto::sign_append(k, &pid, &sid, ChannelMode::Public, e).expect("sign")
+        };
+        let ok = sign(&alice, &entry);
+        let impostor = sign(&key(2), &entry);
+        let tampered = message(key(3).did());
+        let cases = [
+            (entry.clone(), Some(&ok), SignatureStatus::Verified),
+            (entry.clone(), Some(&impostor), SignatureStatus::Failed),
+            (tampered, Some(&ok), SignatureStatus::Failed),
+            (entry.clone(), None, SignatureStatus::NoSignature),
+        ];
+        for (bytes, writer, expected) in cases {
+            let (_, status) = sector_verify_public(&bytes, writer, &pid, &sid).expect("decode");
+            assert_eq!(status, expected);
+        }
+        let wrong_mode = verify_writer(
+            Some(&ok),
+            &pid,
+            &sid,
+            ChannelMode::Encrypted,
+            &entry,
+            &alice.did(),
+        );
+        assert_eq!(wrong_mode, SignatureStatus::Failed);
+    }
+
+    #[test]
+    fn encrypted_entry_status_follows_the_writer() {
+        let (pid, sid) = (ProgramId::from([1; 32]), SectorId::from_bytes(vec![2; 32]));
+        let alice = key(1);
+        let sector_key = SectorKey::generate();
+        let plaintext = message(alice.did());
+        let ct = grid_crypto::poseidon_encrypt_sector(
+            &pad_to_bucket(&plaintext),
+            &sector_key,
+            &build_sector_aad(&pid, &sid),
+        )
+        .expect("encrypt");
+        let writer = grid_crypto::sign_append(&alice, &pid, &sid, ChannelMode::Encrypted, &ct)
+            .expect("sign");
+        let (msg, status) =
+            sector_decrypt_and_verify(&ct, Some(&writer), &sector_key, &pid, &sid).expect("open");
+        assert_eq!(status, SignatureStatus::Verified);
+        assert_eq!(msg.sender_did, alice.did());
+    }
 }

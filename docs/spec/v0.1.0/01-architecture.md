@@ -1,5 +1,13 @@
 # The Grid v0.1.0 — Architecture
 
+> **Superseded in part by PQ hardening Phase 3** (`docs/security/pq-hardening-plan.md`,
+> [Phase 3 record](../../security/pq-hardening-plan.md#phase-3-record)). Ed25519, X25519, `did:key`
+> and the hybrid signature/KEM below are gone: identities use ML-DSA-87 only, key agreement uses
+> ML-KEM-1024 only, DIDs are `did:zid:` fingerprints of the ML-DSA-87 key, and key envelope
+> entries (suite 1) are ML-KEM-1024 + HKDF-SHA-512 + XChaCha20-Poly1305 with an ML-DSA-87
+> signature per entry. Messages carry no inner signature; the append's writer signature
+> authenticates them. The full rewrite of this spec is part of Phase 6 (p6-docs).
+
 ## Purpose
 
 This document defines the language, crate-per-layer layout, API and tooling rules, and dependency boundaries for the Grid v0.1.0.

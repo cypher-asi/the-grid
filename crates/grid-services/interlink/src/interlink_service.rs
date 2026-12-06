@@ -104,7 +104,8 @@ async fn get_messages(
             .into_response();
     }
     let channel_id = grid_programs_interlink::ChannelId::from_str_id(&query.channel);
-    let sector_id_bytes = channel_id.sector_id();
+    // This endpoint decodes plaintext messages, so it reads public channels.
+    let sector_id_bytes = channel_id.sector_id(grid_core::ChannelMode::Public);
     let key = sector_id_bytes.as_bytes();
 
     match store.list_from(key, query.from) {
