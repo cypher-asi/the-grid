@@ -10,7 +10,7 @@ refer back to them.
 | 1 | Containment and guard rails | Done (see [Phase 1 record](#phase-1-record)) |
 | 2 | Close exploitable bugs | Done (see [Phase 2 record](#phase-2-record)) |
 | 3 | PQ identity and data crypto | Done (see [Phase 3 record](#phase-3-record)) |
-| 4 | z2z replaces libp2p | Not started |
+| 4 | z2z replaces libp2p | Done, except the zode-bin encrypted-channel UI (see [Phase 4 record](#phase-4-record)) |
 | 5 | Hash-based proofs replace Groth16 | Not started. The p5-stark-spike is done and landed (q4): see `docs/security/p5-stark-spike.md` and [Phase 5 decisions](#phase-5-decisions-settled-before-the-phase) |
 | 6 | Simplify, document, verify | Not started |
 
@@ -602,6 +602,71 @@ time. The fix replaces it with a constant-time Barrett reduction and ships in ml
   grid-net adapter in Phase 4, when channels move to z2z.
 - **Spec docs carry a Phase 3 note**; the full rewrite of the v0.1.0 specs is p6-docs.
 - **Clean break:** stored entries and vaults from before Phase 3 are not migrated.
+
+## Phase 4 record
+
+### What landed
+
+- **Spec:** `docs/spec/v0.3.0/z2z.md`, written before the code and kept in step with it.
+- **z2z** (`crates/z2z`, no `grid-*` or zid dependency, `#![forbid(unsafe_code)]`, every queue,
+  cache and table bounded):
+  - identities (node id = zid fingerprint of the ML-DSA-87 key), strict `z2z://` addresses;
+  - the ML-KEM-1024 + ML-DSA-87 handshake, with a known-answer test and tamper tests on every
+    message, and the dialer checking the responder's node id;
+  - ChaCha20-Poly1305 records with counter nonces, fragmentation up to 4 MiB and rekeying;
+  - a TCP listener with a pending-handshake cap, a per-IP rate limit and a handshake deadline;
+  - connections, the node, request/response (timeouts, per-peer concurrency caps and rate
+    limits) and signed channels with the receive checks in the specified order, a duplicate
+    cache that outlives the freshness window, strikes and bans;
+  - signed peer records, peer exchange, a bounded peer store with backoff and the address
+    filtering ported from grid-net;
+  - the relay client, and a relay server behind the `relay-server` feature that forwards
+    end-to-end encrypted records under byte and time caps.
+- **grid-net** is a thin typed layer over z2z: program topics are z2z channels, gossip carries a
+  mandatory verified sender, sector and direct messages are request/response protocols 1 and 2,
+  and `NodeKey` (a 32-byte ML-DSA-87 seed) replaces the libp2p keypair.
+- **Node identity:** the zode's `NodeKey` replaces the libp2p keypair in `NodeIdentity`. The
+  zode-bin vault (format v3) stores its seed. Zephyr proposals, votes and certificates are
+  ML-DSA-87 signatures, domain-separated, and a validator id is the signer's node id.
+- **grid-relayd** is a thin binary over the z2z relay server; the deploy scripts and
+  `docs/run-a-relay.md` are current.
+- **libp2p, ed25519-dalek, x25519-dalek, curve25519-dalek, snow, rustls, ring and quinn are gone**
+  from `Cargo.lock`, and no crate on the `deny.toml` ban list is linked.
+
+### Items Phase 5 left for Phase 4
+
+1. **Batch size:** requests carry up to 4 MiB over z2z. `crates/grid-net/tests/it/large.rs`
+   sends ten 330 KiB proved-size entries in one request, directly and through a relay started in
+   the test; the zode-level done checks (`crates/zode/tests/it/`) repeat it with real zodes.
+2. **Inline verification:** the gossip policy hook (`crates/zode/src/gossip_policy.rs`) only
+   decodes the append and verifies its writer signature, so forged gossip is neither delivered
+   nor forwarded. Shape-proof verification, the write policy and storage for gossip and for
+   inbound sector requests run in `spawn_blocking` behind a semaphore of 4
+   (`crates/zode/src/offload.rs`); when it is full, gossip is dropped and counted, and requests
+   get a busy error, so proof checks can neither stall the event loop nor queue without bound.
+   The p6-gates flood test covers it.
+3. **`test-skip-proof-verification`:** still enabled only by the load-test orchestrator. The
+   p6-gates check that shipped binaries are built without it is Phase 6 work.
+
+### Decisions
+
+- **Relay:** no AWS/EC2 host exists, so nothing is redeployed or rotated; the code ships no
+  default relay address, and the relay path is proven by relays started inside the tests.
+- **Channels at the z2z layer are public-mode labels for program topics.** A sector append's own
+  mode is in the writer-signed `GossipSectorAppend`; z2z never encrypts channel content.
+- **Duplicates carry no strike** (honest forwarding produces them), and forwarding skips the
+  original sender as well as the delivering peer (`docs/spec/v0.3.0/z2z.md`).
+- **The zode-bin UI to create and join encrypted Interlink channels is still not built.** The
+  library (`grid_programs_interlink::channel_keys`) and its tests are; the UI is left as a
+  follow-up, tracked here.
+
+### Known gaps
+
+- A ban on an IP blocks every new connection from it and is checked after the handshake.
+- Channel forwarding picks the first six subscribed peers, not a random six.
+- A full event queue drops channel messages silently (they are still forwarded).
+- A node's own peer record is not pushed to peers when its relay reservation changes, and
+  reservations are not renewed automatically.
 
 ## Phase 5 decisions (settled before the phase)
 
