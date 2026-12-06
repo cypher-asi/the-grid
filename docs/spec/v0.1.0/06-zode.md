@@ -1,5 +1,7 @@
 # The Grid v0.1.0 — Zode (node)
 
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
+
 ## Purpose
 
 The Zode is the storage node: it runs libp2p + QUIC, uses GossipSub for topic subscription, persists blocks and heads in RocksDB via `grid-storage`, verifies proofs when required, enforces local storage policy, and exposes metrics/state for the UI. This document defines requirements, config, storage policy, and integration with proof and verifier key storage.

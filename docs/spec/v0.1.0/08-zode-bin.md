@@ -1,5 +1,7 @@
 # The Grid v0.1.0 — Zode app (standalone)
 
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
+
 ## Purpose
 
 The **zode-bin** crate provides a **standalone** Zode application: run the node as its own app (e.g. desktop or system-tray), **not** the console-only binary. It has the same Zode capabilities as the console (persist, verify, policy, metrics) but a different UI surface and packaging.

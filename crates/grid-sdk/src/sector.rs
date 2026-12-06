@@ -12,6 +12,12 @@ use grid_programs_interlink::{InterlinkDescriptor, ZMessage};
 use crate::client::{Client, PendingRequest};
 use crate::error::SdkError;
 
+mod channel;
+
+pub use channel::{
+    first_channel_key_creator, latest_channel_key_record, latest_channel_key_record_by,
+};
+
 pub use grid_crypto::{derive_sector_id, CryptoError};
 
 /// Signature verification result for decrypted messages.

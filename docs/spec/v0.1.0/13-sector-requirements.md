@@ -1,5 +1,7 @@
 # ZFS v0.1.0 — Sector Protocol Requirements
 
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
+
 ## 1. Purpose
 
 The sector protocol is a metadata-private storage layer that reduces the Zode to an opaque, program-scoped key-value store. Clients derive deterministic sector IDs via HKDF and store encrypted blobs. The Zode sees only `(program_id, sector_id, encrypted_blob)` — it cannot determine authorship, readership, or blob relationships. This is the privacy-maximizing alternative to the transparent base protocol defined in 12-protocol.

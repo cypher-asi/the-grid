@@ -1,5 +1,8 @@
 //! Writer-signature checks for Interlink messages (p3-write-auth).
 //!
+//! Encrypted channels are checked by `grid_sdk::sector_decrypt_and_verify`
+//! (see `interlink::codec`).
+//!
 //! An Interlink entry on a public channel is the canonical CBOR of a
 //! [`ZMessage`]. Its authenticity comes from the ML-DSA-87 writer signature
 //! on the append, not from the message itself, so the message's claimed
@@ -10,8 +13,9 @@ use grid_programs_interlink::interlink::ZMessage;
 
 use crate::state::SignatureStatus;
 
-/// Channel mode of the Interlink channels the app reads and writes.
-pub(crate) const INTERLINK_MODE: ChannelMode = ChannelMode::Public;
+/// Channel mode of public Interlink channels, the ones [`message_status`]
+/// reads.
+pub(crate) const PUBLIC_MODE: ChannelMode = ChannelMode::Public;
 
 /// Decode one Interlink entry and check its writer signature.
 ///
@@ -33,7 +37,7 @@ pub(crate) fn message_status(
         return (msg, SignatureStatus::None);
     };
     let status =
-        match grid_crypto::verify_append(writer, program_id, sector_id, INTERLINK_MODE, entry) {
+        match grid_crypto::verify_append(writer, program_id, sector_id, PUBLIC_MODE, entry) {
             Ok(fp) if msg.as_ref().is_some_and(|m| fp.to_did() == m.sender_did) => {
                 SignatureStatus::Verified
             }
@@ -70,7 +74,7 @@ mod tests {
 
     fn ids() -> (ProgramId, SectorId) {
         let channel = ChannelId::from_str_id("TEST");
-        (ProgramId::from([7; 32]), channel.sector_id(INTERLINK_MODE))
+        (ProgramId::from([7; 32]), channel.sector_id(PUBLIC_MODE))
     }
 
     fn entry_from(sender_did: &str) -> Vec<u8> {
@@ -86,7 +90,7 @@ mod tests {
 
     fn sign(key: &MachineKeyPair, entry: &[u8]) -> WriterSignature {
         let (pid, sid) = ids();
-        grid_crypto::sign_append(key, &pid, &sid, INTERLINK_MODE, entry).expect("sign")
+        grid_crypto::sign_append(key, &pid, &sid, PUBLIC_MODE, entry).expect("sign")
     }
 
     #[test]
@@ -146,7 +150,7 @@ mod tests {
         let entry = entry_from(&key.public_key().did());
         let writer = sign(&key, &entry);
         let (pid, _) = ids();
-        let other = ChannelId::from_str_id("OTHER").sector_id(INTERLINK_MODE);
+        let other = ChannelId::from_str_id("OTHER").sector_id(PUBLIC_MODE);
         let (_, status) = message_status(&entry, Some(&writer), &pid, &other);
         assert_eq!(status, SignatureStatus::Failed);
     }

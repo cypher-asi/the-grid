@@ -1,5 +1,7 @@
 # The Grid v0.1.0 — Core types
 
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
+
 ## Purpose
 
 The `grid-core` crate provides shared types and identifiers used by storage, programs, proof, net, zode, and SDK. It has **no I/O**: no RocksDB, no network. All serialization and canonical encoding rules are defined here for consistency across the system.

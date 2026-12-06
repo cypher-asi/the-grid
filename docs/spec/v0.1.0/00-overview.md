@@ -1,5 +1,7 @@
 # The Grid v0.1.0 — Overview
 
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
+
 ## System definition
 
 **The Grid** is a peer-to-peer encrypted datastore. It is **not** a blockchain and has no tokens or consensus layer. Clients store and retrieve content-addressed sectors through **Zodes** (storage nodes); data is encrypted by the client before upload, and Zodes only ever see ciphertext.

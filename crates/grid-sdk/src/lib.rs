@@ -34,7 +34,8 @@ pub use identity::{
     IdentityBundle, IdentityInfo,
 };
 pub use sector::{
-    interlink_seal_and_prove, sector_append_encrypted, sector_append_public, sector_decrypt,
+    first_channel_key_creator, interlink_seal_and_prove, latest_channel_key_record,
+    latest_channel_key_record_by, sector_append_encrypted, sector_append_public, sector_decrypt,
     sector_decrypt_and_verify, sector_encrypt, sector_encrypt_and_prove, sector_log_length,
     sector_open_stark, sector_read_log, sector_seal, sector_seal_and_prove, sector_verify_public,
     verify_writer, SectorCiphertext, SignatureStatus,
@@ -48,7 +49,10 @@ pub use grid_core::{
 pub use grid_crypto::{
     decrypt_sector, encrypt_sector, pad_to_bucket, unpad_from_bucket, SectorKey,
 };
-pub use grid_programs_interlink::{InterlinkDescriptor, ZMessage};
+pub use grid_programs_interlink::{
+    add_members, create_channel_key, open_channel_key, sector_id_for_channel_keys, ChannelId,
+    ChannelKeyError, ChannelKeyRecord, InterlinkDescriptor, ZMessage,
+};
 pub use grid_programs_zid::{ZidDescriptor, ZidMessage};
 pub use grid_proof_stark::StarkError;
 pub use zid::{

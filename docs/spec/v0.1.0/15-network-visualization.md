@@ -1,5 +1,7 @@
 # The Grid v0.1.0 — Network Visualization (Zode App)
 
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
+
 ## Purpose
 
 The **Network Visualization** panel provides a GPU-accelerated, real-time graph of the local Zode and all connected / discovered Zodes. It is rendered inside the **ZODE** tab of `zode-bin`, positioned **above** the existing Node section, giving the operator an immediate spatial overview of their node's place in the network.

@@ -18,6 +18,7 @@ grid-programs-interlink = { path = "../grid-programs/interlink" }
 grid-programs-zephyr = { path = "../grid-programs/zephyr" }
 grid-net = { path = "../grid-net" }
 grid-crypto = { path = "../grid-crypto" }
+grid-sdk = { path = "../grid-sdk" }
 zid = { workspace = true }
 rand = "0.8"
 eframe = "0.33"

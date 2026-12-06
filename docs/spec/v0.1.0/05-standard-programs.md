@@ -1,5 +1,7 @@
 # The Grid v0.1.0 — Standard programs (ZID and Interlink)
 
+> Historical pre-PQ design, superseded by v0.3.0. See [README.md](README.md) for what replaced this file.
+
 ## Purpose
 
 This document defines the two standard programs for v0.1.0: **ZID (Zero Identity)** and **Interlink**. Both use `ProgramDescriptor`, canonical message formats, and optional proof/signature requirements. Where these live (e.g. `programs-zid`, `programs-interlink` or dedicated modules) and encoding (e.g. canonical CBOR) are specified.
