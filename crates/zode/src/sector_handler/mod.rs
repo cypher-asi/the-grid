@@ -213,6 +213,7 @@ impl<S: SectorStore> SectorRequestHandler<S> {
             return SectorReadLogResponse {
                 entries: Vec::new(),
                 error_code: Some(code),
+                writers: Vec::new(),
             };
         }
         let max = (req.max_entries as usize).min(MAX_BATCH_ENTRIES);
@@ -226,10 +227,12 @@ impl<S: SectorStore> SectorRequestHandler<S> {
                     .map(serde_bytes::ByteBuf::from)
                     .collect(),
                 error_code: None,
+                writers: Vec::new(),
             },
             Err(e) => SectorReadLogResponse {
                 entries: Vec::new(),
                 error_code: Some(storage_err_to_code(&e)),
+                writers: Vec::new(),
             },
         }
     }

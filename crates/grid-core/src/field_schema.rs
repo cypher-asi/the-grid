@@ -1,5 +1,8 @@
+use ciborium::Value;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use crate::GridError;
 
 /// CBOR major type classification for field-shape validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +47,77 @@ impl FieldSchema {
         // canonical encoding to a Vec cannot fail.
         let bytes = crate::encode_canonical(self).expect("FieldSchema is always serializable");
         Sha256::digest(&bytes).into()
+    }
+
+    /// Check a plaintext CBOR entry against this schema.
+    ///
+    /// The entry must be exactly one CBOR map (no trailing bytes) whose keys
+    /// are distinct text strings, each declared by the schema. Every
+    /// non-optional field must be present. Each value must have its field's
+    /// [`CborType`]; an optional field may also be absent or `null`.
+    pub fn validate_cbor(&self, bytes: &[u8]) -> Result<(), GridError> {
+        let value: Value = crate::decode_cbor_lenient(bytes)?;
+        let Value::Map(entries) = value else {
+            return Err(schema_error("entry is not a CBOR map"));
+        };
+        let mut seen: Vec<&str> = Vec::with_capacity(entries.len());
+        for (key, value) in &entries {
+            let Value::Text(key) = key else {
+                return Err(schema_error("map key is not a text string"));
+            };
+            if seen.contains(&key.as_str()) {
+                return Err(schema_error(&format!("duplicate field `{key}`")));
+            }
+            seen.push(key);
+            let field = self
+                .fields
+                .iter()
+                .find(|f| f.key == *key)
+                .ok_or_else(|| schema_error(&format!("undeclared field `{key}`")))?;
+            check_field_type(field, value)?;
+        }
+        if let Some(missing) = self
+            .fields
+            .iter()
+            .find(|f| !f.optional && !seen.contains(&f.key.as_str()))
+        {
+            return Err(schema_error(&format!("missing field `{}`", missing.key)));
+        }
+        Ok(())
+    }
+}
+
+fn schema_error(detail: &str) -> GridError {
+    GridError::InvalidPayload(format!("schema: {detail}"))
+}
+
+fn check_field_type(field: &FieldDef, value: &Value) -> Result<(), GridError> {
+    if field.optional && value.is_null() {
+        return Ok(());
+    }
+    let actual = match value {
+        Value::Integer(i) if i128::from(*i) >= 0 => CborType::UnsignedInt,
+        Value::Integer(_) => CborType::NegativeInt,
+        Value::Bytes(_) => CborType::ByteString,
+        Value::Text(_) => CborType::TextString,
+        Value::Array(_) => CborType::Array,
+        Value::Map(_) => CborType::Map,
+        Value::Bool(_) => CborType::Bool,
+        Value::Null => CborType::Null,
+        _ => {
+            return Err(schema_error(&format!(
+                "field `{}` has an unsupported type",
+                field.key
+            )))
+        }
+    };
+    if actual == field.value_type {
+        Ok(())
+    } else {
+        Err(schema_error(&format!(
+            "field `{}` is {actual:?}, expected {:?}",
+            field.key, field.value_type
+        )))
     }
 }
 
@@ -130,5 +204,80 @@ mod tests {
         let n_bytes = crate::encode_canonical(&none).expect("encode None");
         let n_decoded: ProofSystem = crate::decode_canonical(&n_bytes).expect("decode None");
         assert_eq!(none, n_decoded);
+    }
+
+    fn note_schema() -> FieldSchema {
+        let field = |key: &str, value_type, optional| FieldDef {
+            key: key.into(),
+            value_type,
+            optional,
+        };
+        FieldSchema {
+            program_name: "note".into(),
+            version: 1,
+            fields: vec![
+                field("body", CborType::TextString, false),
+                field("n", CborType::UnsignedInt, true),
+            ],
+        }
+    }
+
+    fn cbor(value: &Value) -> Vec<u8> {
+        let mut buf = Vec::new();
+        ciborium::into_writer(value, &mut buf).expect("encode");
+        buf
+    }
+
+    fn map(entries: Vec<(&str, Value)>) -> Value {
+        Value::Map(
+            entries
+                .into_iter()
+                .map(|(k, v)| (Value::Text(k.into()), v))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn validate_cbor_accepts_matching_entries() {
+        let schema = note_schema();
+        let ok = [
+            map(vec![("body", Value::Text("hi".into()))]),
+            map(vec![
+                ("body", Value::Text("hi".into())),
+                ("n", Value::Integer(3.into())),
+            ]),
+            map(vec![("body", Value::Text("hi".into())), ("n", Value::Null)]),
+        ];
+        for value in ok {
+            schema.validate_cbor(&cbor(&value)).expect("valid");
+        }
+    }
+
+    #[test]
+    fn validate_cbor_rejects_mismatches() {
+        let schema = note_schema();
+        let mut trailing = cbor(&map(vec![("body", Value::Text("hi".into()))]));
+        trailing.push(0);
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            (
+                "wrong type",
+                cbor(&map(vec![("body", Value::Integer(1.into()))])),
+            ),
+            (
+                "undeclared",
+                cbor(&map(vec![
+                    ("body", Value::Text("hi".into())),
+                    ("x", Value::Null),
+                ])),
+            ),
+            ("missing", cbor(&map(vec![("n", Value::Integer(1.into()))]))),
+            ("not a map", cbor(&Value::Text("hi".into()))),
+            ("trailing bytes", trailing),
+            ("empty", Vec::new()),
+            ("required null", cbor(&map(vec![("body", Value::Null)]))),
+        ];
+        for (label, bytes) in cases {
+            assert!(schema.validate_cbor(&bytes).is_err(), "{label}");
+        }
     }
 }

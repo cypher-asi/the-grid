@@ -28,6 +28,12 @@ pub enum CryptoError {
     /// A key envelope entry's signature is malformed or does not verify.
     #[error("key envelope signature invalid")]
     EnvelopeSignatureInvalid,
+    /// An append's writer key or signature does not decode.
+    #[error("malformed writer: {0}")]
+    MalformedWriter(&'static str),
+    /// An append's writer signature does not verify.
+    #[error("writer signature invalid")]
+    WriterSignatureInvalid,
     /// A key envelope entry field has the wrong length or encoding.
     #[error("malformed key envelope: {0}")]
     MalformedEnvelope(&'static str),

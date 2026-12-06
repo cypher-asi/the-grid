@@ -3,7 +3,8 @@ use std::ops::Deref;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
-use crate::{ErrorCode, ProgramId, ProofSystem, SectorId};
+use crate::writer::WriterSignature;
+use crate::{ChannelMode, ErrorCode, ProgramId, ProofSystem, SectorId};
 
 /// Maximum entries in a single batch request.
 pub const MAX_BATCH_ENTRIES: usize = 64;
@@ -145,6 +146,12 @@ pub struct SectorAppendRequest {
     pub entry: Vec<u8>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub shape_proof: Option<ShapeProof>,
+    /// Encrypted or public; bound into the writer signature.
+    pub mode: ChannelMode,
+    /// ML-DSA-87 writer signature. Required for every append from the
+    /// network, RPC or gossip; in-process services may omit it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub writer: Option<WriterSignature>,
 }
 
 /// Response to a sector append.
@@ -174,6 +181,10 @@ pub struct SectorReadLogRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SectorReadLogResponse {
     pub entries: Vec<serde_bytes::ByteBuf>,
+    /// Writer of each entry, parallel to `entries`. Empty when no returned
+    /// entry has a writer.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub writers: Vec<Option<WriterSignature>>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub error_code: Option<ErrorCode>,
 }
@@ -209,6 +220,12 @@ pub struct SectorBatchAppendEntry {
     pub entry: Vec<u8>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub shape_proof: Option<ShapeProof>,
+    /// Encrypted or public; bound into the writer signature.
+    pub mode: ChannelMode,
+    /// ML-DSA-87 writer signature. Required for every append from the
+    /// network, RPC or gossip; in-process services may omit it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub writer: Option<WriterSignature>,
 }
 
 /// Batch append: multiple entries to different sectors under one program.
@@ -372,6 +389,12 @@ pub struct GossipSectorAppend {
     pub payload: Vec<u8>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub shape_proof: Option<ShapeProof>,
+    /// Encrypted or public; bound into the writer signature.
+    pub mode: ChannelMode,
+    /// ML-DSA-87 writer signature. Required for every append from the
+    /// network, RPC or gossip; in-process services may omit it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub writer: Option<WriterSignature>,
 }
 
 #[cfg(test)]
@@ -404,6 +427,11 @@ mod tests {
             sector_id: SectorId::from_bytes(vec![2u8; 16]),
             entry: b"payload".to_vec(),
             shape_proof: Some(sample_shape_proof()),
+            mode: ChannelMode::Encrypted,
+            writer: Some(WriterSignature {
+                key: vec![7; 10],
+                signature: vec![8; 12],
+            }),
         };
         let bytes = encode_canonical(&req).expect("encode");
         let decoded: SectorAppendRequest = decode_canonical(&bytes).expect("decode");
@@ -418,6 +446,8 @@ mod tests {
             sector_id: SectorId::from_bytes(vec![4u8; 16]),
             entry: b"no proof".to_vec(),
             shape_proof: None,
+            mode: ChannelMode::Public,
+            writer: None,
         };
         let bytes = encode_canonical(&req).expect("encode");
         let decoded: SectorAppendRequest = decode_canonical(&bytes).expect("decode");
@@ -446,10 +476,41 @@ mod tests {
             index: 42,
             payload: b"gossip payload".to_vec(),
             shape_proof: Some(sample_shape_proof()),
+            mode: ChannelMode::Encrypted,
+            writer: Some(WriterSignature {
+                key: vec![1],
+                signature: vec![2],
+            }),
         };
         let bytes = encode_canonical(&gossip).expect("encode");
         let decoded: GossipSectorAppend = decode_canonical(&bytes).expect("decode");
         assert_eq!(gossip, decoded);
         assert!(decoded.shape_proof.is_some());
+    }
+
+    #[test]
+    fn read_log_response_writers_round_trip_and_default_empty() {
+        let resp = SectorReadLogResponse {
+            entries: vec![serde_bytes::ByteBuf::from(vec![1u8])],
+            writers: vec![Some(WriterSignature {
+                key: vec![1],
+                signature: vec![2],
+            })],
+            error_code: None,
+        };
+        let bytes = encode_canonical(&resp).expect("encode");
+        assert_eq!(
+            decode_canonical::<SectorReadLogResponse>(&bytes).expect("decode"),
+            resp
+        );
+        let bare = SectorReadLogResponse {
+            writers: Vec::new(),
+            ..resp
+        };
+        let bytes = encode_canonical(&bare).expect("encode");
+        assert_eq!(
+            decode_canonical::<SectorReadLogResponse>(&bytes).expect("decode"),
+            bare
+        );
     }
 }

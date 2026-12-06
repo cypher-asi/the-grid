@@ -7,6 +7,7 @@ mod padding;
 mod poseidon;
 mod sector_key;
 mod wrap;
+mod writer;
 
 pub use derive::derive_sector_id;
 pub use encrypt::{decrypt_sector, encrypt_sector};
@@ -18,6 +19,7 @@ pub use poseidon::{
 };
 pub use sector_key::SectorKey;
 pub use wrap::{unwrap_sector_key, wrap_sector_key, KeyEnvelopeEntry, ENVELOPE_SUITE_V2};
+pub use writer::{sign_append, verify_append, AppendSigner};
 
 #[cfg(test)]
 mod tests;

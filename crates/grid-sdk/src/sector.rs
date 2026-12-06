@@ -128,6 +128,8 @@ pub async fn sector_append_with_proof(
         sector_id: sector_id.clone(),
         entry: entry.to_vec(),
         shape_proof,
+        mode: grid_core::ChannelMode::Encrypted,
+        writer: None,
     });
 
     let response = send_sector_request(client, &request).await?;

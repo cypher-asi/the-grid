@@ -4,6 +4,14 @@ use thiserror::Error;
 /// Wire-safe error code for protocol messages.
 ///
 /// A subset of [`GridError`] that can be serialized in protocol responses.
+///
+/// Appends are refused with: `PolicyReject` when the program is not served,
+/// the sector is filtered or the channel mode is not allowed;
+/// `WriterUnauthorized` when the writer signature is missing, malformed or
+/// wrong, or the write policy does not let this writer write here;
+/// `InvalidPayload` when the entry is too large, breaks the program's schema
+/// or is a public entry carrying a shape proof; `ProofInvalid` when a
+/// required shape proof is missing or wrong; `StorageFull` over quota.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ErrorCode {
     StorageFull,
@@ -15,6 +23,9 @@ pub enum ErrorCode {
     SlotOccupied,
     BatchTooLarge,
     ConditionFailed,
+    /// The append's writer signature is missing or invalid, or the
+    /// program's write policy does not allow this writer.
+    WriterUnauthorized,
 }
 
 impl fmt::Display for ErrorCode {
@@ -29,6 +40,7 @@ impl fmt::Display for ErrorCode {
             Self::SlotOccupied => f.write_str("slot occupied"),
             Self::BatchTooLarge => f.write_str("batch too large"),
             Self::ConditionFailed => f.write_str("condition failed"),
+            Self::WriterUnauthorized => f.write_str("writer unauthorized"),
         }
     }
 }
@@ -63,6 +75,8 @@ pub enum GridError {
     InvalidPayload(String),
     #[error("program mismatch")]
     ProgramMismatch,
+    #[error("writer unauthorized")]
+    WriterUnauthorized,
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("encode error: {0}")]
@@ -85,6 +99,7 @@ impl From<ErrorCode> for GridError {
             ErrorCode::SlotOccupied => Self::InvalidPayload("slot occupied".into()),
             ErrorCode::BatchTooLarge => Self::InvalidPayload("batch too large".into()),
             ErrorCode::ConditionFailed => Self::InvalidPayload("condition failed".into()),
+            ErrorCode::WriterUnauthorized => Self::WriterUnauthorized,
         }
     }
 }
@@ -99,6 +114,7 @@ impl GridError {
             Self::NotFound => Some(ErrorCode::NotFound),
             Self::InvalidPayload(_) => Some(ErrorCode::InvalidPayload),
             Self::ProgramMismatch => Some(ErrorCode::ProgramMismatch),
+            Self::WriterUnauthorized => Some(ErrorCode::WriterUnauthorized),
             _ => None,
         }
     }
