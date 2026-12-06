@@ -19,6 +19,9 @@ pub enum StarkError {
     /// A blob's length matches no bucket.
     #[error("blob of {len} bytes matches no bucket")]
     UnknownBlobLength { len: usize },
+    /// A record does not fit or does not match its fixed layout.
+    #[error("fixed layout: {0}")]
+    Layout(String),
     /// Decryption found a tag mismatch.
     #[error("authentication tag mismatch")]
     TagMismatch,

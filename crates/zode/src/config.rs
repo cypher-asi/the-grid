@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use grid_core::{ChannelMode, FieldSchema, ProgramId, ProofSystem, SectorId};
+use grid_core::{ChannelMode, FieldSchema, FixedLayout, ProgramId, ProofSystem, SectorId};
 use grid_net::NetworkConfig;
 use grid_programs_interlink::InterlinkDescriptor;
 use grid_programs_zid::ZidDescriptor;
@@ -231,6 +231,9 @@ pub struct ProgramRules {
     pub schemas: Vec<FieldSchema>,
     /// Shape proof required on encrypted entries, if any.
     pub proof_system: Option<ProofSystem>,
+    /// Fixed layout the plaintext of encrypted entries must conform to;
+    /// the shape proof shows it. Only with a proof system.
+    pub layout: Option<FixedLayout>,
 }
 
 impl Default for ProgramRules {
@@ -242,6 +245,7 @@ impl Default for ProgramRules {
             allowed_modes: AllowedModes::BOTH,
             schemas: Vec::new(),
             proof_system: None,
+            layout: None,
         }
     }
 }
@@ -252,7 +256,8 @@ impl Default for ProgramRules {
 /// - ZID v2: owner only, encrypted.
 /// - Interlink v1 and v2: any authenticated writer, mode chosen per
 ///   channel; public entries are checked against the Interlink schemas, and
-///   encrypted v2 entries need a STARK shape proof.
+///   encrypted v2 entries need a STARK shape proof of the Interlink fixed
+///   layout.
 pub fn default_program_rules() -> HashMap<ProgramId, ProgramRules> {
     let mut rules = HashMap::new();
     let mut add = |pid: Result<ProgramId, grid_core::GridError>, program_rules| {
@@ -267,6 +272,7 @@ pub fn default_program_rules() -> HashMap<ProgramId, ProgramRules> {
             allowed_modes: AllowedModes::PUBLIC_ONLY,
             schemas: vec![ZidDescriptor::field_schema()],
             proof_system: None,
+            layout: None,
         },
     );
     add(
@@ -276,11 +282,16 @@ pub fn default_program_rules() -> HashMap<ProgramId, ProgramRules> {
             allowed_modes: AllowedModes::ENCRYPTED_ONLY,
             schemas: Vec::new(),
             proof_system: None,
+            layout: None,
         },
     );
-    for (descriptor, proof_system) in [
-        (InterlinkDescriptor::v1(), None),
-        (InterlinkDescriptor::v2(), Some(ProofSystem::Stark)),
+    for (descriptor, proof_system, layout) in [
+        (InterlinkDescriptor::v1(), None, None),
+        (
+            InterlinkDescriptor::v2(),
+            Some(ProofSystem::Stark),
+            Some(InterlinkDescriptor::fixed_layout()),
+        ),
     ] {
         add(
             descriptor.program_id(),
@@ -289,6 +300,7 @@ pub fn default_program_rules() -> HashMap<ProgramId, ProgramRules> {
                 allowed_modes: AllowedModes::BOTH,
                 schemas: interlink_public_schemas(),
                 proof_system,
+                layout,
             },
         );
     }

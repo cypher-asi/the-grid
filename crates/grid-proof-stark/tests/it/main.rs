@@ -4,3 +4,4 @@ mod api;
 mod common;
 mod constraints;
 mod proofs;
+mod schema;

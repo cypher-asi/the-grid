@@ -5,6 +5,7 @@ mod cid;
 mod direct_message;
 mod error;
 mod field_schema;
+mod fixed_layout;
 mod program_descriptor;
 mod program_id;
 mod program_topic;
@@ -18,6 +19,10 @@ pub use cid::Cid;
 pub use direct_message::{DirectMessage, DirectMessageAck};
 pub use error::{ErrorCode, GridError, SectorStoreError};
 pub use field_schema::{CborType, FieldDef, FieldSchema, ProofSystem};
+pub use fixed_layout::{
+    FieldRows, FieldValue, FixedLayout, LayoutField, LayoutKind, LayoutPlan, PlacedField,
+    ELEM_BYTES, ROW_ELEMS,
+};
 pub use program_descriptor::ProgramDescriptor;
 pub use program_id::ProgramId;
 pub use program_topic::program_topic;

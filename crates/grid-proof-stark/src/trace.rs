@@ -14,6 +14,7 @@ use crate::cipher::{
     Key, Nonce, Sealed, SectorIds, State, encode_plaintext, encryption_inputs, hash_inputs,
 };
 use crate::params::*;
+use crate::schema;
 
 const EXTRA_COLS: usize = col::NUM_COLS - col::PT;
 
@@ -92,7 +93,7 @@ pub fn build_trace_with_claim(
     let constants = perm_constants()?;
     let e = perm_trace(enc.inputs, air.height(), &constants);
     let h = perm_trace(hash_in, air.height(), &constants);
-    let extra = padding_columns(pt, claim, bucket, air.height());
+    let extra = padding_columns(pt, claim, air);
     let trace = assemble(&e, &h, &extra, air.height());
     Ok(Instance {
         public_values: ids.public_values(&digest),
@@ -118,7 +119,8 @@ fn perm_trace(
     >(inputs, constants, 0)
 }
 
-fn padding_columns(pt: &[Val], claim: PaddingClaim, bucket: Bucket, height: usize) -> Vec<Val> {
+fn padding_columns(pt: &[Val], claim: PaddingClaim, air: &ShapeAir) -> Vec<Val> {
+    let (bucket, height) = (air.bucket(), air.height());
     let mut out = vec![Val::ZERO; height * EXTRA_COLS];
     let tail_index = claim.used - 1;
     for block in 0..bucket.blocks() {
@@ -136,6 +138,7 @@ fn padding_columns(pt: &[Val], claim: PaddingClaim, bucket: Bucket, height: usiz
         if (first..first + RATE).contains(&tail_index) {
             fill_tail(row, pt[tail_index]);
         }
+        schema::fill_row(row, air.schema(), pt, block);
     }
     out
 }

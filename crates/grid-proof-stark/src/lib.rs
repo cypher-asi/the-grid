@@ -22,6 +22,7 @@ pub mod config;
 pub mod entropy;
 mod error;
 pub mod params;
+pub mod schema;
 pub mod security;
 mod shape;
 pub mod trace;
@@ -29,7 +30,7 @@ mod verifier;
 
 pub use error::StarkError;
 pub use shape::{
-    CIPHERTEXT_HASH_LEN, ciphertext_hash, expand_key, open, parse_blob, seal, seal_and_prove,
-    sector_ids,
+    CIPHERTEXT_HASH_LEN, ciphertext_hash, expand_key, open, open_record, parse_blob, seal,
+    seal_and_prove, seal_and_prove_record, sector_ids,
 };
 pub use verifier::StarkShapeVerifier;

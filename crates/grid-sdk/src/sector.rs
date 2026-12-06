@@ -7,7 +7,7 @@ use grid_crypto::{pad_to_bucket, unpad_from_bucket, SectorKey};
 
 use grid_core::{ChannelMode, WriterSignature};
 use grid_crypto::AppendSigner;
-use grid_programs_interlink::ZMessage;
+use grid_programs_interlink::{InterlinkDescriptor, ZMessage};
 
 use crate::client::{Client, PendingRequest};
 use crate::error::SdkError;
@@ -108,6 +108,25 @@ pub fn sector_seal_and_prove(
     Ok((SectorCiphertext(ciphertext), proof))
 }
 
+/// Encrypt an Interlink message in the Interlink fixed layout AND prove
+/// that the ciphertext is its encryption and that the record conforms to
+/// the layout (what Interlink v2 zodes require on encrypted channels).
+pub fn interlink_seal_and_prove(
+    message: &ZMessage,
+    sector_key: &SectorKey,
+    program_id: &ProgramId,
+    sector_id: &SectorId,
+) -> Result<(SectorCiphertext, ShapeProof), SdkError> {
+    let (ciphertext, proof) = grid_proof_stark::seal_and_prove_record(
+        &InterlinkDescriptor::fixed_layout(),
+        &message.to_layout_values(),
+        sector_key,
+        program_id,
+        sector_id,
+    )?;
+    Ok((SectorCiphertext(ciphertext), proof))
+}
+
 /// Decrypt and authenticate a ciphertext made by [`sector_encrypt_and_prove`].
 pub fn sector_open_stark(
     ciphertext: &[u8],
@@ -142,8 +161,9 @@ pub fn verify_writer(
     }
 }
 
-/// Decrypt an encrypted Interlink entry and check its writer against the
-/// message's sender.
+/// Decrypt an encrypted Interlink entry (made by
+/// [`interlink_seal_and_prove`]) and check its writer against the message's
+/// sender.
 pub fn sector_decrypt_and_verify(
     ciphertext: &[u8],
     writer: Option<&WriterSignature>,
@@ -151,8 +171,14 @@ pub fn sector_decrypt_and_verify(
     program_id: &ProgramId,
     sector_id: &SectorId,
 ) -> Result<(ZMessage, SignatureStatus), SdkError> {
-    let plaintext = sector_open_stark(ciphertext, sector_key, program_id, sector_id)?;
-    let msg = ZMessage::decode_canonical(&plaintext).map_err(SdkError::Core)?;
+    let record = grid_proof_stark::open_record(
+        &InterlinkDescriptor::fixed_layout(),
+        ciphertext,
+        sector_key,
+        program_id,
+        sector_id,
+    )?;
+    let msg = ZMessage::from_layout_values(record).map_err(SdkError::Core)?;
     let status = verify_writer(
         writer,
         program_id,
@@ -389,12 +415,19 @@ mod tests {
         let (pid, sid) = (ProgramId::from([1; 32]), SectorId::from_bytes(vec![2; 32]));
         let alice = key(1);
         let sector_key = SectorKey::generate();
-        let plaintext = message(alice.did());
-        let ct = grid_proof_stark::seal(&plaintext, &sector_key, &pid, &sid).expect("encrypt");
+        let plaintext = ZMessage::decode_canonical(&message(alice.did())).expect("message");
+        let (ct, proof) =
+            interlink_seal_and_prove(&plaintext, &sector_key, &pid, &sid).expect("proves");
+        assert_eq!(
+            proof.schema_hash.as_ref(),
+            InterlinkDescriptor::fixed_layout().hash().as_slice()
+        );
+        let ct = ct.into_bytes();
         let writer = grid_crypto::sign_append(&alice, &pid, &sid, ChannelMode::Encrypted, &ct)
             .expect("sign");
         let (msg, status) =
             sector_decrypt_and_verify(&ct, Some(&writer), &sector_key, &pid, &sid).expect("open");
+        assert_eq!(msg, plaintext);
         assert_eq!(status, SignatureStatus::Verified);
         assert_eq!(msg.sender_did, alice.did());
     }

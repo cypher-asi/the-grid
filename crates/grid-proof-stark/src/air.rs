@@ -30,8 +30,11 @@ use p3_poseidon2::ExternalLayerConstants;
 use p3_poseidon2_air::{Poseidon2Air, RoundConstants, num_cols};
 use p3_uni_stark::SubAirBuilder;
 
+use grid_core::FixedLayout;
+
 use crate::StarkError;
 use crate::params::*;
+use crate::schema::{self, Schema, schema_selectors};
 
 pub(crate) const SBOX_DEGREE: u64 = KOALABEAR_S_BOX_DEGREE;
 pub(crate) const SBOX_REGISTERS: usize = 0;
@@ -81,8 +84,16 @@ pub mod col {
     pub const BITS: usize = TAIL + 1;
     /// Number of bits in `BITS`.
     pub const NUM_BITS: usize = 24;
+    /// Range bits of every plaintext slot: `RBITS + 24 * slot + bit`.
+    pub const RBITS: usize = BITS + NUM_BITS;
+    /// Byte-zero flags of every slot: `ZF + 3 * slot + byte`.
+    pub const ZF: usize = RBITS + RATE * NUM_BITS;
+    /// Running count of allowed bytes in a variable field.
+    pub const FACC: usize = ZF + 3 * RATE;
+    /// Length element of the current variable field.
+    pub const FLEN: usize = FACC + 1;
     /// Trace width.
-    pub const NUM_COLS: usize = BITS + NUM_BITS;
+    pub const NUM_COLS: usize = FLEN + 1;
 }
 
 /// Output column of the permutation starting at `base`.
@@ -112,12 +123,14 @@ pub mod sel {
     pub const COUNT: usize = 8;
 }
 
-/// The shape statement for one bucket and trace height.
+/// The shape statement for one bucket and trace height, optionally with a
+/// fixed record layout the plaintext must conform to.
 pub struct ShapeAir {
     bucket: Bucket,
     log_height: usize,
     perm: PermAir,
     selectors: Vec<Vec<Val>>,
+    schema: Option<Schema>,
 }
 
 /// The published Poseidon2-24 constants in the AIR's layout.
@@ -131,8 +144,26 @@ pub fn perm_constants() -> Result<PermConstants, StarkError> {
 }
 
 impl ShapeAir {
-    /// Build the AIR for `bucket` with a trace of `2^log_height` rows.
+    /// Build the AIR for `bucket` with a trace of `2^log_height` rows and
+    /// no layout.
     pub fn new(bucket: Bucket, log_height: usize) -> Result<Self, StarkError> {
+        Self::build(bucket, log_height, None)
+    }
+
+    /// Build the AIR for records of `layout` in `bucket`.
+    pub fn with_layout(
+        bucket: Bucket,
+        log_height: usize,
+        layout: &FixedLayout,
+    ) -> Result<Self, StarkError> {
+        Self::build(bucket, log_height, Some(Schema::new(layout, bucket)?))
+    }
+
+    fn build(
+        bucket: Bucket,
+        log_height: usize,
+        schema: Option<Schema>,
+    ) -> Result<Self, StarkError> {
         let height = 1usize << log_height;
         if height < bucket.used_rows() {
             return Err(StarkError::Config(format!(
@@ -140,12 +171,20 @@ impl ShapeAir {
                 bucket.used_rows()
             )));
         }
+        let mut selectors = selectors(bucket.blocks(), height);
+        selectors.extend(schema_selectors(schema.as_ref(), bucket, height));
         Ok(Self {
             bucket,
             log_height,
             perm: PermAir::new(perm_constants()?),
-            selectors: selectors(bucket.blocks(), height),
+            selectors,
+            schema,
         })
+    }
+
+    /// The layout's row plan, if the statement proves one.
+    pub const fn schema(&self) -> Option<&Schema> {
+        self.schema.as_ref()
     }
 
     /// The bucket this AIR proves.
@@ -194,11 +233,12 @@ impl BaseAir<Val> for ShapeAir {
         let mut cols: Vec<usize> = (col::E..col::E + WIDTH).collect();
         cols.extend(col::H..col::H + WIDTH);
         cols.extend(col::PT..=col::S2);
+        cols.extend(col::ZF..col::NUM_COLS);
         cols
     }
 
     fn num_periodic_columns(&self) -> usize {
-        sel::COUNT
+        sel::COUNT + schema::NUM_SELECTORS
     }
 
     fn periodic_columns(&self) -> Cow<'_, [Vec<Val>]> {
@@ -215,9 +255,9 @@ impl BaseAir<Val> for ShapeAir {
 }
 
 /// Current and next row, copied out of the builder's window.
-struct Rows<V> {
-    local: Vec<V>,
-    next: Vec<V>,
+pub(crate) struct Rows<V> {
+    pub(crate) local: Vec<V>,
+    pub(crate) next: Vec<V>,
 }
 
 impl<AB: AirBuilder<F = Val>> Air<AB> for ShapeAir {
@@ -251,6 +291,7 @@ impl<AB: AirBuilder<F = Val>> Air<AB> for ShapeAir {
         );
         eval_chaining(builder, &s, &rows, &pubs);
         eval_padding(builder, &s, &rows);
+        schema::eval(builder, &s, &rows, self.schema.as_ref().map(Schema::header));
     }
 }
 

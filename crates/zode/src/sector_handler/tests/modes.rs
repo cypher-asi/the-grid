@@ -290,3 +290,58 @@ fn encrypted_entry_with_a_proof_on_a_program_without_proofs_is_rejected() {
         "unexpected proof",
     );
 }
+
+/// A handler for [`chat_pid`] requiring STARK proofs of the Interlink
+/// fixed layout on encrypted entries.
+fn layout_handler(storage: &Arc<RocksStorage>) -> Handler {
+    let rules = ProgramRules {
+        proof_system: Some(ProofSystem::Stark),
+        layout: Some(grid_programs_interlink::InterlinkDescriptor::fixed_layout()),
+        ..chat_rules(AllowedModes::BOTH)
+    };
+    let mut registry = ProofVerifierRegistry::new();
+    registry.register(
+        ProofSystem::Stark,
+        Arc::new(StarkShapeVerifier::new().expect("verifier")),
+    );
+    handler_with_registry(
+        storage,
+        None,
+        HashMap::from([(chat_pid(), rules)]),
+        registry,
+    )
+}
+
+#[test]
+fn layout_programs_take_record_proofs_and_reject_plain_ones() {
+    use grid_programs_interlink::{ChannelId, InterlinkDescriptor, ZMessage};
+    let (storage, _dir) = open_storage();
+    let h = layout_handler(&storage);
+    let sector_key = SectorKey::from_bytes([9; 32]);
+    let msg = ZMessage {
+        sender_did: key(1).did(),
+        channel_id: ChannelId::new(vec![1; 16]),
+        content: "proved record".into(),
+        timestamp_ms: 7,
+    };
+    let (blob, proof) = grid_proof_stark::seal_and_prove_record(
+        &InterlinkDescriptor::fixed_layout(),
+        &msg.to_layout_values(),
+        &sector_key,
+        &chat_pid(),
+        &sid(12),
+    )
+    .expect("proves");
+    let mut record = Append::signed(&key(1), chat_pid(), sid(12), ChannelMode::Encrypted, &blob);
+    record.shape_proof = Some(proof);
+    assert_stored_everywhere(&h, &record, "record proof");
+
+    let plain = proved_append(&sid(13));
+    assert_rejected_everywhere(
+        &h,
+        &plain,
+        ErrorCode::ProofInvalid,
+        |r| matches!(r, GossipRejectReason::ProofVerificationFailed { .. }),
+        "plain proof on a layout program",
+    );
+}

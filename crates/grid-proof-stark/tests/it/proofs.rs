@@ -23,13 +23,13 @@ fn proof_bytes(bucket: Bucket, seed: u64, len: usize) -> (Vec<u8>, Vec<Val>) {
     let (key, nonce) = secrets(seed);
     let instance = build_trace(&air, &ids(), &key, &nonce, &content(len)).expect("builds");
     let public = instance.public_values.clone();
-    let config = stark_config(&FRI, bucket).expect("config");
+    let config = stark_config(&FRI, bucket, &[]).expect("config");
     let proof = prove_shape(&config, &air, instance).expect("proves");
     (encode_proof(&proof).expect("encodes"), public)
 }
 
 fn check(bucket: Bucket, bytes: &[u8], public: &[Val]) -> Result<(), StarkError> {
-    let config = stark_config(&FRI, bucket)?;
+    let config = stark_config(&FRI, bucket, &[])?;
     let proof = decode_proof(bytes)?;
     verify_shape(&config, &air(bucket), &proof, public)
 }

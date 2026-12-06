@@ -114,10 +114,13 @@ pub fn log_height(bucket: Bucket, fri: &FriSettings) -> usize {
     rows.trailing_zeros() as usize
 }
 
-/// Bytes the transcript starts from, so a proof for one statement, bucket,
-/// version or parameter set never verifies under another.
-fn domain_separator(bucket: Bucket, fri: &FriSettings) -> Vec<u8> {
-    let mut out = b"GRID/stark-shape/v1".to_vec();
+/// Bytes the transcript starts from, so a proof for one statement, layout,
+/// bucket, version or parameter set never verifies under another.
+/// `schema_hash` is the layout hash, empty without a layout.
+fn domain_separator(bucket: Bucket, fri: &FriSettings, schema_hash: &[u8]) -> Vec<u8> {
+    let mut out = b"GRID/stark-shape/v2".to_vec();
+    out.extend_from_slice(&(schema_hash.len() as u64).to_le_bytes());
+    out.extend_from_slice(schema_hash);
     let fields = [
         bucket.blocks(),
         EXT_DEGREE,
@@ -134,8 +137,13 @@ fn domain_separator(bucket: Bucket, fri: &FriSettings) -> Vec<u8> {
     out
 }
 
-/// Build the zero-knowledge configuration with fresh OS-seeded RNGs.
-pub fn stark_config(fri: &FriSettings, bucket: Bucket) -> Result<Config, StarkError> {
+/// Build the zero-knowledge configuration with fresh OS-seeded RNGs for a
+/// statement about `bucket` and the layout `schema_hash` (empty for none).
+pub fn stark_config(
+    fri: &FriSettings,
+    bucket: Bucket,
+    schema_hash: &[u8],
+) -> Result<Config, StarkError> {
     let u64_hash = U64Hash::new(KeccakF {});
     let val_mmcs = ValMmcs::new(
         FieldHash::new(u64_hash),
@@ -151,7 +159,8 @@ pub fn stark_config(fri: &FriSettings, bucket: Bucket) -> Result<Config, StarkEr
         EXT_DEGREE,
         os_rng()?,
     );
-    let challenger = Challenger::from_hasher(domain_separator(bucket, fri), Keccak256Hash {});
+    let challenger =
+        Challenger::from_hasher(domain_separator(bucket, fri, schema_hash), Keccak256Hash {});
     Ok(StarkConfig::new(pcs, challenger).with_ood_proof_of_work_bits(fri.ood_pow_bits))
 }
 

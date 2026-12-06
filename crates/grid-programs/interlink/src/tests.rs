@@ -189,3 +189,25 @@ fn modes_get_distinct_sectors() {
         sector_id_for_message(&ch, ChannelMode::Encrypted, 1, "a")
     );
 }
+
+#[test]
+fn fixed_layout_matches_the_schema_and_round_trips_messages() {
+    let layout = InterlinkDescriptor::fixed_layout();
+    layout
+        .check_against(&InterlinkDescriptor::field_schema())
+        .expect("layout matches the schema");
+    let msg = ZMessage {
+        sender_did: format!("did:zid:{}", "z".repeat(44)),
+        channel_id: ChannelId::new(vec![7; 32]),
+        content: "hello layout".into(),
+        timestamp_ms: 1_765_000_000_000,
+    };
+    for blocks in [29, 114] {
+        let plan = layout.plan(blocks).expect("fits");
+        let content = plan.encode(&msg.to_layout_values()).expect("encodes");
+        let back =
+            ZMessage::from_layout_values(plan.decode(&content).expect("decodes")).expect("message");
+        assert_eq!(back, msg);
+    }
+    assert!(ZMessage::from_layout_values(Vec::new()).is_err());
+}
