@@ -111,9 +111,8 @@ pub fn combine(shares: &[ShamirShare]) -> Result<Zeroizing<[u8; 32]>, CryptoErro
     for mut d in raw_refs {
         d.zeroize();
     }
-    let secret = Zeroizing::new(
-        result.map_err(|e| CryptoError::ShamirRecoveryFailed(format!("{e}")))?,
-    );
+    let secret =
+        Zeroizing::new(result.map_err(|e| CryptoError::ShamirRecoveryFailed(format!("{e}")))?);
     let mut out = Zeroizing::new([0u8; 32]);
     if secret.len() != out.len() {
         return Err(CryptoError::ShamirRecoveryFailed(format!(

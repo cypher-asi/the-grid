@@ -63,7 +63,6 @@ fn zmessage_round_trip() {
         channel_id: ChannelId::from_str_id("general"),
         content: "Hello, world!".into(),
         timestamp_ms: 1700000000000,
-        signature: vec![],
     };
     let bytes = msg.encode_canonical().expect("encode");
     let decoded = ZMessage::decode_canonical(&bytes).expect("decode");
@@ -78,7 +77,6 @@ fn zmessage_size_limit() {
         channel_id: ChannelId::from_str_id("big"),
         content: large_content,
         timestamp_ms: 0,
-        signature: vec![],
     };
     let result = msg.encode_canonical();
     assert!(result.is_err());
@@ -139,60 +137,38 @@ fn zmessage_empty_content() {
         channel_id: ChannelId::new(vec![1, 2, 3]),
         content: String::new(),
         timestamp_ms: 42,
-        signature: vec![],
     };
     let bytes = msg.encode_canonical().expect("encode");
     let decoded = ZMessage::decode_canonical(&bytes).expect("decode");
     assert_eq!(msg, decoded);
-}
-
-#[test]
-fn zmessage_with_signature_round_trip() {
-    let msg = ZMessage {
-        sender_did: "did:key:z6Mk...".into(),
-        channel_id: ChannelId::from_str_id("general"),
-        content: "signed message".into(),
-        timestamp_ms: 1700000000000,
-        signature: vec![0xDE, 0xAD, 0xBE, 0xEF],
-    };
-    let bytes = msg.encode_canonical().expect("encode");
-    let decoded = ZMessage::decode_canonical(&bytes).expect("decode");
-    assert_eq!(msg, decoded);
-}
-
-#[test]
-fn zmessage_signable_bytes_excludes_signature() {
-    let msg1 = ZMessage {
-        sender_did: "did:key:z6Mk...".into(),
-        channel_id: ChannelId::from_str_id("general"),
-        content: "same content".into(),
-        timestamp_ms: 1700000000000,
-        signature: vec![1, 2, 3],
-    };
-    let msg2 = ZMessage {
-        sender_did: "did:key:z6Mk...".into(),
-        channel_id: ChannelId::from_str_id("general"),
-        content: "same content".into(),
-        timestamp_ms: 1700000000000,
-        signature: vec![4, 5, 6],
-    };
-    let sb1 = msg1.signable_bytes().expect("signable_bytes 1");
-    let sb2 = msg2.signable_bytes().expect("signable_bytes 2");
-    assert_eq!(sb1, sb2);
-}
-
-#[test]
-fn interlink_field_schema_has_signature_field() {
-    let schema = InterlinkDescriptor::field_schema();
-    let has_sig = schema.fields.iter().any(|f| f.key == "signature");
-    assert!(
-        has_sig,
-        "Interlink field schema must contain a 'signature' field"
-    );
 }
 
 #[test]
 fn interlink_v2_descriptor_has_proof_system() {
     let desc = InterlinkDescriptor::v2();
     assert_eq!(desc.proof_system, Some(ProofSystem::Groth16));
+}
+
+#[test]
+fn interlink_field_schema_matches_message_fields() {
+    let schema = InterlinkDescriptor::field_schema();
+    let msg = ZMessage {
+        sender_did: "did:zid:abc".into(),
+        channel_id: ChannelId::from_str_id("c"),
+        content: "hi".into(),
+        timestamp_ms: 1,
+    };
+    let bytes = msg.encode_canonical().expect("encode");
+    assert!(schema.fields.iter().all(|f| f.key != "signature"));
+    let value: ciborium::Value = ciborium::from_reader(bytes.as_slice()).expect("cbor");
+    let keys: Vec<String> = value
+        .as_map()
+        .expect("map")
+        .iter()
+        .filter_map(|(k, _)| k.as_text().map(str::to_owned))
+        .collect();
+    for field in &schema.fields {
+        assert!(keys.contains(&field.key), "missing {}", field.key);
+    }
+    assert_eq!(keys.len(), schema.fields.len());
 }

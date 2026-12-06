@@ -313,7 +313,7 @@ impl ZodeApp {
 
                 if let Some(kp) = mk_result {
                     let pk = kp.public_key();
-                    let did = zid::ed25519_to_did_key(&pk.ed25519_bytes());
+                    let did = pk.did();
                     self.identity_state.did = Some(did.clone());
                     self.identity_state
                         .machine_keys

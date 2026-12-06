@@ -55,7 +55,7 @@ impl ZidDescriptor {
                     optional: false,
                 },
                 FieldDef {
-                    key: "signature".into(),
+                    key: "owner_key".into(),
                     value_type: CborType::ByteString,
                     optional: false,
                 },
@@ -96,34 +96,39 @@ impl ZidDescriptor {
     }
 }
 
-/// A ZID identity message (claim or update).
+/// A ZID identity record (claim or update).
+///
+/// The record publishes the owner's full ML-DSA-87 key; the DID is only its
+/// fingerprint. The record carries no inner signature: the owner's writer
+/// signature on the sector append authenticates it (p3-write-auth).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ZidMessage {
-    /// DID of the identity owner.
+    /// `did:zid:` fingerprint DID of the identity owner.
     pub owner_did: String,
     /// Display name (optional).
     pub display_name: Option<String>,
+    /// The owner's encoded [`zid::IdentityVerifyingKey`].
+    #[serde(with = "serde_bytes")]
+    pub owner_key: Vec<u8>,
     /// Timestamp of the claim (milliseconds since epoch).
     pub timestamp_ms: u64,
-    /// PQ-hybrid signature: `HybridSignature::to_bytes()`.
-    #[serde(with = "serde_bytes", default)]
-    pub signature: Vec<u8>,
 }
 
 impl ZidMessage {
-    /// Canonical CBOR of all fields EXCEPT `signature`.
-    pub fn signable_bytes(&self) -> Result<Vec<u8>, GridError> {
-        #[derive(Serialize)]
-        struct Signable<'a> {
-            owner_did: &'a str,
-            display_name: &'a Option<String>,
-            timestamp_ms: u64,
+    /// Check that `owner_key` decodes and that its fingerprint is
+    /// `owner_did` (constant-time comparison).
+    pub fn verify_owner(&self) -> Result<(), GridError> {
+        let key = ::zid::IdentityVerifyingKey::from_bytes(&self.owner_key)
+            .map_err(|e| GridError::InvalidPayload(format!("ZID owner_key: {e}")))?;
+        let claimed = ::zid::Fingerprint::from_did(&self.owner_did)
+            .map_err(|e| GridError::InvalidPayload(format!("ZID owner_did: {e}")))?;
+        if key.fingerprint() == claimed {
+            Ok(())
+        } else {
+            Err(GridError::InvalidPayload(
+                "ZID owner_key does not match owner_did".into(),
+            ))
         }
-        grid_core::encode_canonical(&Signable {
-            owner_did: &self.owner_did,
-            display_name: &self.display_name,
-            timestamp_ms: self.timestamp_ms,
-        })
     }
 
     /// Encode to canonical CBOR bytes.
@@ -141,4 +146,19 @@ impl ZidMessage {
         }
         grid_core::decode_canonical(bytes)
     }
+}
+
+const OWNER_SECTOR_PREFIX: &[u8] = b"did/";
+
+/// The sector holding the ZID records of `did`: `SHA-256("did/" || did)`.
+///
+/// Matches the key hashing of `grid_service::ProgramStore`, so the identity
+/// service reads records stored here under the key `did/<did>`.
+pub fn sector_id_for_owner(did: &str) -> grid_core::SectorId {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(OWNER_SECTOR_PREFIX);
+    hasher.update(did.as_bytes());
+    let hash: [u8; 32] = hasher.finalize().into();
+    grid_core::SectorId::from_bytes(hash.to_vec())
 }

@@ -17,7 +17,7 @@ pub const DID_PREFIX: &str = "did:zid:";
 const FINGERPRINT_LABEL: &[u8] = b"zid:fingerprint:v2";
 
 /// A 32-byte fingerprint of a verifying key. Compared in constant time.
-#[derive(Clone, Copy, Eq, Hash)]
+#[derive(Clone, Copy, Eq)]
 pub struct Fingerprint([u8; 32]);
 
 impl Fingerprint {
@@ -86,6 +86,14 @@ impl ConstantTimeEq for Fingerprint {
 impl PartialEq for Fingerprint {
     fn eq(&self, other: &Self) -> bool {
         self.ct_eq(other).into()
+    }
+}
+
+// Hashes exactly the bytes that `PartialEq` compares, so `a == b` implies
+// equal hashes.
+impl core::hash::Hash for Fingerprint {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
     }
 }
 

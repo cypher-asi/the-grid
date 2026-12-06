@@ -12,7 +12,7 @@ pub enum SdkError {
     #[error("core error: {0}")]
     Core(#[from] grid_core::GridError),
 
-    #[error("neural error: {0}")]
+    #[error("identity key error: {0}")]
     Neural(#[from] zid::CryptoError),
 
     #[error("proof error: {0}")]

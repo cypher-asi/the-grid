@@ -147,7 +147,9 @@ mod tests {
     #[test]
     fn rejects_all_zeros_and_repeated_byte() {
         assert!(NeuralKey::from_bytes([0u8; 32]).validate_entropy().is_err());
-        assert!(NeuralKey::from_bytes([0x42; 32]).validate_entropy().is_err());
+        assert!(NeuralKey::from_bytes([0x42; 32])
+            .validate_entropy()
+            .is_err());
     }
 
     #[test]

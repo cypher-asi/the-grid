@@ -20,11 +20,7 @@ yanked = "deny"
 # Nothing here can be fixed by `cargo update` alone; delete an entry as soon as
 # its crate leaves Cargo.lock (cargo-deny warns about unused entries).
 ignore = [
-    # PQ Phase 3 (p3-zid): zid moves to ml-dsa >= 0.1.0-rc.3, pinned exactly.
-    # Until then, ML-DSA signing leaks timing in Decompose.
-    { id = "RUSTSEC-2025-0144", reason = "ml-dsa 0.0.4 via zid; fixed by the ml-dsa upgrade in PQ Phase 3 (p3-zid)" },
-
-    # PQ Phases 3-4: Ed25519 leaves zid, Zephyr and libp2p-identity. The fix
+    # PQ Phases 3-4: Ed25519 left zid in Phase 3; it leaves Zephyr and libp2p-identity in Phase 4. The fix
     # needs curve25519-dalek 5, which ed25519-dalek 2 cannot use.
     { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4 via ed25519-dalek and libp2p; removed with Ed25519 in PQ Phases 3-4" },
 
@@ -119,5 +115,5 @@ deny = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# zid is fetched from its repository, pinned to a commit in Cargo.toml.
-allow-git = ["https://github.com/cypher-asi/zid.git"]
+# No git sources: zid lives in this workspace (crates/zid) since PQ Phase 3.
+allow-git = []

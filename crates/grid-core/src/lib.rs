@@ -12,7 +12,7 @@ mod sector_id;
 mod sector_protocol;
 mod util;
 
-pub use cbor::{decode_canonical, encode_canonical};
+pub use cbor::{decode_canonical, decode_cbor_lenient, encode_canonical};
 pub use cid::Cid;
 pub use direct_message::{DirectMessage, DirectMessageAck};
 pub use error::{ErrorCode, GridError, SectorStoreError};

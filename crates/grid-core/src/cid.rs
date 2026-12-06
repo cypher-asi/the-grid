@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
+use subtle::ConstantTimeEq;
 
 use crate::GridError;
 
@@ -8,7 +9,8 @@ use crate::GridError;
 ///
 /// 32-byte content-addressed identifier derived from the stored ciphertext.
 /// Same ciphertext always produces the same Cid. Hex-encoded in logs and APIs.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Compared in constant time.
+#[derive(Clone, Copy, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Cid(#[serde(with = "serde_bytes")] [u8; 32]);
 
@@ -36,6 +38,26 @@ impl Cid {
             .try_into()
             .map_err(|_| GridError::Decode("Cid hex must decode to exactly 32 bytes".into()))?;
         Ok(Self(arr))
+    }
+}
+
+impl ConstantTimeEq for Cid {
+    fn ct_eq(&self, other: &Self) -> subtle::Choice {
+        self.0.ct_eq(&other.0)
+    }
+}
+
+impl PartialEq for Cid {
+    fn eq(&self, other: &Self) -> bool {
+        self.ct_eq(other).into()
+    }
+}
+
+// Hashes exactly the bytes that `PartialEq` compares, so `a == b` implies
+// equal hashes.
+impl std::hash::Hash for Cid {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
     }
 }
 

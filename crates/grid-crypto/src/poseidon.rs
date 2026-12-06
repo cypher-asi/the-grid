@@ -6,6 +6,7 @@ use ark_crypto_primitives::sponge::{
     CryptographicSponge,
 };
 use ark_ff::{BigInteger, PrimeField};
+use subtle::ConstantTimeEq;
 
 use crate::{CryptoError, SectorKey};
 
@@ -92,7 +93,7 @@ pub fn poseidon_decrypt(
     }
 
     let stored_nonce = &sealed[..NONCE_LEN];
-    if stored_nonce != nonce {
+    if !bool::from(stored_nonce.ct_eq(nonce.as_slice())) {
         return Err(CryptoError::DecryptionFailed);
     }
 
@@ -133,7 +134,7 @@ pub fn poseidon_decrypt(
     let tag_elems: Vec<Fr> = sponge.squeeze_field_elements(1);
     let expected_tag = field_element_to_bytes_32(&tag_elems[0]);
 
-    if stored_tag != expected_tag.as_slice() {
+    if !bool::from(stored_tag.ct_eq(expected_tag.as_slice())) {
         return Err(CryptoError::DecryptionFailed);
     }
 
@@ -202,10 +203,13 @@ pub fn poseidon_decrypt_sector(
             min: NONCE_LEN + TAG_LEN,
         });
     }
-    // INVARIANT: sealed.len() >= NONCE_LEN + TAG_LEN validated above.
-    let nonce: [u8; 32] = sealed[..NONCE_LEN]
-        .try_into()
-        .expect("length checked above");
+    let nonce: [u8; 32] =
+        sealed[..NONCE_LEN]
+            .try_into()
+            .map_err(|_| CryptoError::CiphertextTooShort {
+                len: sealed.len(),
+                min: NONCE_LEN + TAG_LEN,
+            })?;
     poseidon_decrypt(sealed, key, &nonce, aad)
 }
 

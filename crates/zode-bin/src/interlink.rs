@@ -329,22 +329,21 @@ fn build_interlink_message(il: &InterlinkState, text: String) -> Result<ZMessage
         .channel_id
         .as_ref()
         .ok_or_else(|| "No channel ID".to_string())?;
-    let signing_keypair = il
-        .signing_keypair
+    // The SIGN key signs the append itself (writer signature, p3-write-auth);
+    // the message carries no inner signature.
+    il.signing_keypair
         .as_ref()
         .ok_or_else(|| "No signing keypair".to_string())?;
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64;
-    ZMessage::new_signed(
-        il.machine_did.clone(),
-        channel_id.clone(),
-        text,
-        now_ms,
-        |signable| signing_keypair.sign(signable).to_bytes(),
-    )
-    .map_err(|e| format!("Sign failed: {e}"))
+    Ok(ZMessage {
+        sender_did: il.machine_did.clone(),
+        channel_id: channel_id.clone(),
+        content: text,
+        timestamp_ms: now_ms,
+    })
 }
 
 fn encrypt_message(
@@ -565,28 +564,9 @@ fn decrypt_one(
         grid_sdk::sector_decrypt_poseidon(ciphertext, sector_key, program_id, sector_id)
             .map_err(|e| format!("Decrypt: {e}"))?;
     let msg = ZMessage::decode_canonical(&plaintext).map_err(|e| format!("Decode: {e}"))?;
-    let sig_status = if msg.signature.is_empty() {
-        SignatureStatus::None
-    } else {
-        match msg.verify_signature(|signable, sig_bytes| {
-            match zid::verify_did_ed25519(&msg.sender_did, signable, sig_bytes) {
-                Ok(()) => true,
-                Err(e) => {
-                    tracing::warn!(
-                        sender = %msg.sender_did,
-                        error = %e,
-                        sig_len = msg.signature.len(),
-                        "signature verification failed"
-                    );
-                    false
-                }
-            }
-        }) {
-            Ok(true) => SignatureStatus::Verified,
-            Ok(false) => SignatureStatus::Failed,
-            Err(_) => SignatureStatus::Failed,
-        }
-    };
+    // p3-write-auth: the ML-DSA-87 writer signature on the append replaces
+    // the inner message signature.
+    let sig_status = SignatureStatus::None;
     Ok(DisplayMessage {
         sender: msg.sender_did,
         content: msg.content,

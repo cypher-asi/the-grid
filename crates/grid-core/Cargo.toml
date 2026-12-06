@@ -11,7 +11,7 @@ hex = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_bytes = "0.11"
 sha2 = "0.10"
+subtle = "2.6"
 thiserror = "2"
-zid = { workspace = true }
 
 [dev-dependencies]
