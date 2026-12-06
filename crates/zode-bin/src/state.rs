@@ -125,11 +125,11 @@ pub(crate) struct IdentityState {
     pub machine_keys: Vec<DerivedMachineKey>,
     pub error: Option<String>,
     pub pending_save: bool,
-    pub save_password: String,
+    pub save_password: zeroize::Zeroizing<String>,
     pub save_profile_name: String,
     pub save_status: Option<String>,
     pub setup_step: u8,
-    pub setup_password_confirm: String,
+    pub setup_password_confirm: zeroize::Zeroizing<String>,
 }
 
 impl Default for IdentityState {
@@ -147,11 +147,11 @@ impl Default for IdentityState {
             machine_keys: Vec::new(),
             error: None,
             pending_save: false,
-            save_password: String::new(),
+            save_password: Default::default(),
             save_profile_name: String::from("Default"),
             save_status: None,
             setup_step: 0,
-            setup_password_confirm: String::new(),
+            setup_password_confirm: Default::default(),
         }
     }
 }
