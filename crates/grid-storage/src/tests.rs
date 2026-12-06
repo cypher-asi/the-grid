@@ -235,3 +235,31 @@ fn program_size_bytes_sums_entries_per_program() {
     assert_eq!(db.program_size_bytes(&other).expect("size"), 10);
     assert_eq!(db.program_size_bytes(&below).expect("size"), 2);
 }
+
+#[test]
+fn writers_are_stored_per_entry_and_counted_in_program_size() {
+    let (db, _dir) = open_temp_db();
+    let pid = test_pid();
+    let sid = test_sid();
+    db.append(&pid, &sid, b"12345").expect("append");
+    assert_eq!(db.get_writer(&pid, &sid, 0).expect("get"), None);
+    db.store_writer(&pid, &sid, 0, b"writer").expect("store");
+    assert_eq!(
+        db.get_writer(&pid, &sid, 0).expect("get"),
+        Some(b"writer".to_vec())
+    );
+    assert_eq!(db.program_size_bytes(&pid).expect("size"), 5 + 6);
+    let other = ProgramId::from([0x99; 32]);
+    assert_eq!(db.program_size_bytes(&other).expect("size"), 0);
+}
+
+#[test]
+fn read_log_indexed_reports_sparse_indexes() {
+    let (db, _dir) = open_temp_db();
+    let pid = test_pid();
+    let sid = test_sid();
+    db.insert_at(&pid, &sid, 2, b"two").expect("insert");
+    db.insert_at(&pid, &sid, 5, b"five").expect("insert");
+    let entries = db.read_log_indexed(&pid, &sid, 0, 10).expect("read");
+    assert_eq!(entries, vec![(2, b"two".to_vec()), (5, b"five".to_vec())]);
+}

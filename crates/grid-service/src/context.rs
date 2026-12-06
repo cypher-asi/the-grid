@@ -312,6 +312,10 @@ impl ProgramStore {
             sector_id,
             entry: value,
             shape_proof: None,
+            // Service state is plaintext written by this node's own services;
+            // in-process (local) appends need no writer signature.
+            mode: grid_core::ChannelMode::Public,
+            writer: None,
         });
         let resp = self.sector_dispatch.dispatch(&req);
         match resp {

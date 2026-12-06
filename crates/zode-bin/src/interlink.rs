@@ -593,6 +593,8 @@ fn broadcast_gossip(
         index,
         payload: ciphertext,
         shape_proof,
+        mode: grid_core::ChannelMode::Encrypted,
+        writer: None,
     };
     let topic = grid_core::program_topic(&gossip.program_id);
     if let Ok(data) = grid_core::encode_canonical(&gossip) {

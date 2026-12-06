@@ -11,6 +11,7 @@ mod program_topic;
 mod sector_id;
 mod sector_protocol;
 mod util;
+mod writer;
 
 pub use cbor::{decode_canonical, decode_cbor_lenient, encode_canonical};
 pub use cid::Cid;
@@ -32,3 +33,4 @@ pub use sector_protocol::{
     MAX_BATCH_PAYLOAD_BYTES,
 };
 pub use util::format_bytes;
+pub use writer::{append_signing_bytes, ChannelMode, WriterSignature, APPEND_SIGNING_DOMAIN};

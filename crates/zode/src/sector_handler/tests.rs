@@ -58,6 +58,8 @@ fn append(h: &Handler, program_id: ProgramId, sector: SectorId, entry: &[u8]) ->
         sector_id: sector,
         entry: entry.to_vec(),
         shape_proof: None,
+        mode: grid_core::ChannelMode::Encrypted,
+        writer: None,
     });
     match h.handle_sector_request(&req, RequestOrigin::Remote) {
         SectorResponse::Append(r) => r.error_code,
@@ -72,6 +74,8 @@ fn gossip(h: &Handler, index: u64, payload: &[u8]) -> GossipAppendResult {
         index,
         payload: payload.to_vec(),
         shape_proof: None,
+        mode: grid_core::ChannelMode::Encrypted,
+        writer: None,
     })
 }
 
@@ -191,6 +195,8 @@ fn batch_append_at_quota_rejects_the_overflowing_entries() {
         sector_id: sid(byte),
         entry: vec![byte; 4],
         shape_proof: None,
+        mode: grid_core::ChannelMode::Encrypted,
+        writer: None,
     };
     let req = SectorRequest::BatchAppend(SectorBatchAppendRequest {
         program_id: pid(),

@@ -59,13 +59,40 @@ pub trait SectorStore {
     /// List all sector IDs stored for a given program.
     fn list_sectors(&self, program_id: &ProgramId) -> Result<Vec<SectorId>, StorageError>;
 
-    /// Total size in bytes of the log entries stored for a program, across
-    /// all of its sectors. Proofs are not counted.
+    /// Total size in bytes of the log entries and writer signatures stored
+    /// for a program, across all of its sectors. Proofs are not counted.
     ///
     /// Used to enforce per-program storage quotas. There is deliberately no
     /// default implementation: a store that cannot report usage must say so
     /// explicitly rather than silently disabling the quota.
     fn program_size_bytes(&self, program_id: &ProgramId) -> Result<u64, StorageError>;
+
+    /// Like [`SectorStore::read_log`] but returns `(index, entry)` pairs, so
+    /// callers can track progress and look up per-entry data in sparse logs.
+    fn read_log_indexed(
+        &self,
+        program_id: &ProgramId,
+        sector_id: &SectorId,
+        from_index: u64,
+        max_entries: usize,
+    ) -> Result<Vec<(u64, Vec<u8>)>, StorageError>;
+
+    /// Persist the encoded writer signature of a sector log entry.
+    fn store_writer(
+        &self,
+        program_id: &ProgramId,
+        sector_id: &SectorId,
+        index: u64,
+        writer: &[u8],
+    ) -> Result<(), StorageError>;
+
+    /// Retrieve the encoded writer signature of a sector log entry, if any.
+    fn get_writer(
+        &self,
+        program_id: &ProgramId,
+        sector_id: &SectorId,
+        index: u64,
+    ) -> Result<Option<Vec<u8>>, StorageError>;
 
     /// Persist a proof blob for a given sector log entry.
     fn store_proof(
