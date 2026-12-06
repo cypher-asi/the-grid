@@ -28,7 +28,7 @@ pub(crate) struct ZodeApp {
     pub poller_handle: Option<tokio::task::JoinHandle<()>>,
     pub peer_persist_tx: Option<tokio::sync::mpsc::Sender<()>>,
     pub peer_persist_handle: Option<tokio::task::JoinHandle<()>>,
-    pub interlink_state: Option<crate::state::InterlinkState>,
+    pub interlink_state: Option<crate::interlink::InterlinkState>,
     pub identity_state: crate::state::IdentityState,
     pub visualization: crate::visualization::NetworkVisualization,
     icon_texture: Option<egui::TextureHandle>,
