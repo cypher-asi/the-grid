@@ -8,7 +8,7 @@ use grid_core::{DirectMessage, DirectMessageAck, SectorRequest, SectorResponse};
 use tokio::sync::mpsc;
 use tokio::task::{JoinError, JoinSet};
 use tracing::{info, warn};
-use z2z::{Channel, Node, NodeConfig, PeersConfig};
+use z2z::{Channel, ChannelConfig, Node, NodeConfig, PeersConfig};
 
 use crate::inbound::{active_peer, channel_policy, map_event, Topics};
 use crate::peers::PeerBook;
@@ -414,6 +414,10 @@ fn node_config(config: &NetworkConfig, topics: &Topics) -> NodeConfig {
     NodeConfig {
         listen: config.listen.clone(),
         policy,
+        channel: ChannelConfig {
+            max_body: crate::MAX_GOSSIP_BODY,
+            ..ChannelConfig::default()
+        },
         peers: PeersConfig {
             bootstrap: config.bootstrap.clone(),
             target_peers: config.target_peers,

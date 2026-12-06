@@ -92,7 +92,9 @@ mod tests {
     use grid_programs_zephyr::CertSignature;
 
     fn signers(n: u8) -> Vec<z2z::LocalSigner> {
-        (0..n).map(|i| z2z::LocalSigner::from_seed(&[i; 32])).collect()
+        (0..n)
+            .map(|i| z2z::LocalSigner::from_seed(&[i; 32]))
+            .collect()
     }
 
     fn committee(signers: &[z2z::LocalSigner]) -> Vec<ValidatorInfo> {
@@ -143,7 +145,10 @@ mod tests {
         let one = cert_sig(&s[0], &block);
         let dup = cert(block, vec![one.clone(), one.clone(), one]);
         assert_eq!(count_valid_cert_signatures(&c, &dup, 3), 1);
-        let good = cert(block, vec![cert_sig(&s[0], &block), cert_sig(&s[1], &block)]);
+        let good = cert(
+            block,
+            vec![cert_sig(&s[0], &block), cert_sig(&s[1], &block)],
+        );
         assert_eq!(count_valid_cert_signatures(&c, &good, 3), 2);
     }
 

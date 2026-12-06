@@ -57,6 +57,12 @@ pub use reqres::{OutboundRequestId, ResponseChannel, PROTOCOL_DIRECT, PROTOCOL_S
 pub use service::NetworkService;
 pub use z2z::{Addr, Host, MAX_REQRES_BODY};
 
+/// Largest gossip message body (2 MiB; z2z's default is 1 MiB). A Zephyr
+/// proposal carries up to 8 spend proofs (about 1.7 MiB) plus the
+/// proposer's ML-DSA-87 key and signature (about 7 KiB); a finality
+/// certificate carries about 7.3 KiB per signer.
+pub const MAX_GOSSIP_BODY: usize = 2 * 1024 * 1024;
+
 /// A Zode's identity on the network: the fingerprint of its ML-DSA-87 key.
 pub type ZodeId = z2z::NodeId;
 

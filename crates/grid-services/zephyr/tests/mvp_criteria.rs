@@ -5,49 +5,37 @@
 //! 4. Rotation continuity
 //! 5. Invalid-proof containment
 
-use ed25519_dalek::{Signer, SigningKey};
 use grid_programs_zephyr::*;
 use grid_services_zephyr::committee::sample_committee;
 use grid_services_zephyr::config::ZephyrConfig;
 use grid_services_zephyr::consensus::{leader_for_round, ConsensusAction, ZoneConsensus};
+use grid_services_zephyr::crypto::sign_vote;
 use grid_services_zephyr::epoch::EpochManager;
 use grid_services_zephyr::mempool::Mempool;
 use grid_services_zephyr::routing::zone_for_nullifier;
 use grid_services_zephyr::storage::ZoneHead;
+use z2z::LocalSigner;
 
-fn make_keys(n: usize) -> Vec<SigningKey> {
+fn make_keys(n: usize) -> Vec<LocalSigner> {
     (0..n)
-        .map(|i| {
-            let mut seed = [0u8; 32];
-            seed[0] = i as u8;
-            SigningKey::from_bytes(&seed)
-        })
+        .map(|i| LocalSigner::from_seed(&[i as u8; 32]))
         .collect()
 }
 
-fn make_validators_from_keys(keys: &[SigningKey]) -> Vec<ValidatorInfo> {
+fn make_validators_from_keys(keys: &[LocalSigner]) -> Vec<ValidatorInfo> {
     keys.iter()
         .enumerate()
-        .map(|(i, sk)| {
-            let pk = sk.verifying_key().to_bytes();
-            ValidatorInfo {
-                validator_id: pk,
-                pubkey: pk,
-                p2p_endpoint: format!("/ip4/127.0.0.1/tcp/{}", 4000 + i),
-            }
+        .map(|(i, sk)| ValidatorInfo {
+            validator_id: *sk.node_id().as_bytes(),
+            p2p_endpoint: format!("/ip4/127.0.0.1/tcp/{}", 4000 + i),
         })
         .collect()
 }
 
-fn find_key<'a>(keys: &'a [SigningKey], validator_id: &[u8; 32]) -> &'a SigningKey {
+fn find_key<'a>(keys: &'a [LocalSigner], validator_id: &[u8; 32]) -> &'a LocalSigner {
     keys.iter()
-        .find(|k| k.verifying_key().to_bytes() == *validator_id)
+        .find(|k| k.node_id().as_bytes() == validator_id)
         .expect("signing key not found for validator_id")
-}
-
-fn make_sign_fn(key: &SigningKey) -> impl FnOnce(&[u8]) -> Vec<u8> {
-    let key = key.clone();
-    move |data: &[u8]| key.sign(data).to_bytes().to_vec()
 }
 
 fn test_config(total_zones: u32) -> ZephyrConfig {
@@ -140,14 +128,14 @@ fn criterion_2_parallel_finality() {
     );
 
     let block_a = match consensus_a
-        .propose(vec![spend_a], make_sign_fn(find_key(&keys, &leader_a)))
+        .propose(vec![spend_a], find_key(&keys, &leader_a))
         .unwrap()
     {
         ConsensusAction::BroadcastProposal(p) => p,
         _ => panic!("expected proposal"),
     };
     let block_b = match consensus_b
-        .propose(vec![spend_b], make_sign_fn(find_key(&keys, &leader_b)))
+        .propose(vec![spend_b], find_key(&keys, &leader_b))
         .unwrap()
     {
         ConsensusAction::BroadcastProposal(p) => p,
@@ -164,7 +152,12 @@ fn criterion_2_parallel_finality() {
             epoch: 0,
             block_hash: block_a.block_hash,
             voter_id: voter.validator_id,
-            signature: voter_key.sign(&block_a.block_hash).to_bytes().to_vec(),
+            voter_pk: sign_vote(voter_key, &block_a.block_hash)
+                .expect("sign")
+                .public_key,
+            signature: sign_vote(voter_key, &block_a.block_hash)
+                .expect("sign")
+                .signature,
         };
         if let Some(ConsensusAction::BroadcastCertificate(c)) = consensus_a.receive_vote(vote) {
             cert_a = Some(c);
@@ -178,7 +171,12 @@ fn criterion_2_parallel_finality() {
             epoch: 0,
             block_hash: block_b.block_hash,
             voter_id: voter.validator_id,
-            signature: voter_key.sign(&block_b.block_hash).to_bytes().to_vec(),
+            voter_pk: sign_vote(voter_key, &block_b.block_hash)
+                .expect("sign")
+                .public_key,
+            signature: sign_vote(voter_key, &block_b.block_hash)
+                .expect("sign")
+                .signature,
         };
         if let Some(ConsensusAction::BroadcastCertificate(c)) = consensus_b.receive_vote(vote) {
             cert_b = Some(c);
@@ -239,7 +237,7 @@ fn criterion_3_double_spend_rejection() {
     );
 
     let block = match consensus
-        .propose(spends, make_sign_fn(find_key(&keys, &leader_id)))
+        .propose(spends, find_key(&keys, &leader_id))
         .unwrap()
     {
         ConsensusAction::BroadcastProposal(p) => p,
@@ -288,10 +286,7 @@ fn criterion_4_rotation_continuity() {
     );
 
     let block_e0 = match consensus_e0
-        .propose(
-            vec![dummy_spend(0x01)],
-            make_sign_fn(find_key(&keys, &leader_e0)),
-        )
+        .propose(vec![dummy_spend(0x01)], find_key(&keys, &leader_e0))
         .unwrap()
     {
         ConsensusAction::BroadcastProposal(p) => p,
@@ -305,7 +300,12 @@ fn criterion_4_rotation_continuity() {
             epoch: 0,
             block_hash: block_e0.block_hash,
             voter_id: voter.validator_id,
-            signature: voter_key.sign(&block_e0.block_hash).to_bytes().to_vec(),
+            voter_pk: sign_vote(voter_key, &block_e0.block_hash)
+                .expect("sign")
+                .public_key,
+            signature: sign_vote(voter_key, &block_e0.block_hash)
+                .expect("sign")
+                .signature,
         };
         if let Some(ConsensusAction::BroadcastCertificate(cert)) = consensus_e0.receive_vote(vote) {
             zone_heads.set(test_zone, cert.block_hash);
@@ -330,10 +330,7 @@ fn criterion_4_rotation_continuity() {
     );
 
     let block_e1 = match consensus_e1
-        .propose(
-            vec![dummy_spend(0x02)],
-            make_sign_fn(find_key(&keys, &leader_e1)),
-        )
+        .propose(vec![dummy_spend(0x02)], find_key(&keys, &leader_e1))
         .unwrap()
     {
         ConsensusAction::BroadcastProposal(p) => p,
@@ -355,8 +352,7 @@ fn criterion_4_rotation_continuity() {
         config,
         1,
     );
-    let vote_action =
-        voter_e1.vote_on_proposal(&block_e1, make_sign_fn(find_key(&keys, &voter_id_e1)));
+    let vote_action = voter_e1.vote_on_proposal(&block_e1, find_key(&keys, &voter_id_e1));
     assert!(
         vote_action.is_some(),
         "validator with correct parent_hash should accept the proposal"
@@ -408,7 +404,7 @@ fn criterion_5_invalid_proof_containment() {
 
     let spends = mempool.drain_proposal(64);
     let mut consensus = ZoneConsensus::new(0, 0, committee, leader_id, [0; 32], config, 0);
-    let sign = make_sign_fn(find_key(&keys, &leader_id));
+    let sign = find_key(&keys, &leader_id);
     let block = match consensus.propose(spends, sign).unwrap() {
         ConsensusAction::BroadcastProposal(p) => p,
         _ => panic!("expected proposal"),

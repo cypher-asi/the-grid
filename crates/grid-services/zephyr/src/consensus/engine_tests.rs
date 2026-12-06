@@ -1,40 +1,21 @@
 use super::*;
-use ed25519_dalek::{Signer, SigningKey};
+use crate::consensus::harness::{make_committee as make_committee_from_keys, make_signers};
+use crate::crypto::sign_vote;
 use grid_programs_zephyr::CertSignature;
+use z2z::LocalSigner;
 
-fn make_keys(n: usize) -> Vec<SigningKey> {
-    (0..n)
-        .map(|i| {
-            let mut seed = [0u8; 32];
-            seed[0] = i as u8;
-            SigningKey::from_bytes(&seed)
-        })
-        .collect()
+fn make_keys(n: usize) -> Vec<LocalSigner> {
+    make_signers(n)
 }
 
-fn make_committee_from_keys(keys: &[SigningKey]) -> Vec<ValidatorInfo> {
+fn key_index_for_id(keys: &[LocalSigner], id: &[u8; 32]) -> usize {
     keys.iter()
-        .enumerate()
-        .map(|(i, sk)| {
-            let pk = sk.verifying_key().to_bytes();
-            ValidatorInfo {
-                validator_id: pk,
-                pubkey: pk,
-                p2p_endpoint: format!("/ip4/127.0.0.1/tcp/{}", 4000 + i),
-            }
-        })
-        .collect()
-}
-
-fn make_sign_fn(key: &SigningKey) -> impl FnOnce(&[u8]) -> Vec<u8> {
-    let key = key.clone();
-    move |data: &[u8]| key.sign(data).to_bytes().to_vec()
-}
-
-fn key_index_for_id(keys: &[SigningKey], id: &[u8; 32]) -> usize {
-    keys.iter()
-        .position(|k| k.verifying_key().to_bytes() == *id)
+        .position(|k| k.node_id().as_bytes() == id)
         .expect("validator_id not found in keys")
+}
+
+fn vote_sig(key: &LocalSigner, block_hash: &[u8; 32]) -> crate::crypto::Signed {
+    sign_vote(key, block_hash).expect("sign vote")
 }
 
 pub(crate) fn test_config() -> ZephyrConfig {
@@ -53,7 +34,7 @@ fn make_cert(
     height: u64,
     block_hash: [u8; 32],
     parent_hash: [u8; 32],
-    keys: &[SigningKey],
+    keys: &[LocalSigner],
     signer_indices: &[usize],
 ) -> FinalityCertificate {
     FinalityCertificate {
@@ -64,9 +45,13 @@ fn make_cert(
         parent_hash,
         signatures: signer_indices
             .iter()
-            .map(|&i| CertSignature {
-                validator_id: keys[i].verifying_key().to_bytes(),
-                signature: keys[i].sign(&block_hash).to_bytes().to_vec(),
+            .map(|&i| {
+                let signed = vote_sig(&keys[i], &block_hash);
+                CertSignature {
+                    validator_id: *keys[i].node_id().as_bytes(),
+                    public_key: signed.public_key,
+                    signature: signed.signature,
+                }
             })
             .collect(),
     }
@@ -81,7 +66,7 @@ fn leader_can_propose() {
     let mut zc = ZoneConsensus::new(0, 0, committee, leader_id, [0; 32], test_config(), 0);
 
     assert!(zc.is_leader());
-    let action = zc.propose(vec![], make_sign_fn(&keys[li]));
+    let action = zc.propose(vec![], &keys[li]);
     assert!(action.is_some());
 }
 
@@ -98,7 +83,7 @@ fn non_leader_cannot_propose() {
     let ni = key_index_for_id(&keys, &non_leader_id);
     let mut zc = ZoneConsensus::new(0, 0, committee, non_leader_id, [0; 32], test_config(), 0);
     assert!(!zc.is_leader());
-    assert!(zc.propose(vec![], make_sign_fn(&keys[ni])).is_none());
+    assert!(zc.propose(vec![], &keys[ni]).is_none());
 }
 
 #[test]
@@ -109,11 +94,11 @@ fn re_proposal_returns_same_block() {
     let li = key_index_for_id(&keys, &leader_id);
     let mut zc = ZoneConsensus::new(0, 0, committee, leader_id, [0; 32], test_config(), 0);
 
-    let first = zc.propose(vec![], make_sign_fn(&keys[li])).unwrap();
+    let first = zc.propose(vec![], &keys[li]).unwrap();
     for _ in 0..4 {
         zc.tick();
     }
-    let second = zc.propose(vec![], make_sign_fn(&keys[li])).unwrap();
+    let second = zc.propose(vec![], &keys[li]).unwrap();
     let hash1 = match first {
         ConsensusAction::BroadcastProposal(b) => b.block_hash,
         _ => panic!("expected proposal"),
@@ -141,7 +126,7 @@ fn vote_on_valid_proposal() {
         0,
     );
 
-    let action = zc.propose(vec![], make_sign_fn(&keys[li])).unwrap();
+    let action = zc.propose(vec![], &keys[li]).unwrap();
     let block = match action {
         ConsensusAction::BroadcastProposal(p) => p,
         _ => panic!("expected proposal"),
@@ -157,7 +142,7 @@ fn vote_on_valid_proposal() {
         test_config(),
         1,
     );
-    let vote_action = voter.vote_on_proposal(&block, make_sign_fn(&keys[voter_idx]));
+    let vote_action = voter.vote_on_proposal(&block, &keys[voter_idx]);
     assert!(vote_action.is_some());
 }
 
@@ -177,7 +162,7 @@ fn reject_proposal_with_wrong_head() {
         0,
     );
 
-    let action = zc.propose(vec![], make_sign_fn(&keys[li])).unwrap();
+    let action = zc.propose(vec![], &keys[li]).unwrap();
     let block = match action {
         ConsensusAction::BroadcastProposal(p) => p,
         _ => panic!("expected proposal"),
@@ -193,9 +178,7 @@ fn reject_proposal_with_wrong_head() {
         test_config(),
         1,
     );
-    assert!(voter
-        .vote_on_proposal(&block, make_sign_fn(&keys[voter_idx]))
-        .is_none());
+    assert!(voter.vote_on_proposal(&block, &keys[voter_idx]).is_none());
 }
 
 #[test]
@@ -214,7 +197,7 @@ fn quorum_produces_certificate() {
         0,
     );
 
-    let block = match zc.propose(vec![], make_sign_fn(&keys[li])).unwrap() {
+    let block = match zc.propose(vec![], &keys[li]).unwrap() {
         ConsensusAction::BroadcastProposal(p) => p,
         _ => panic!("expected proposal"),
     };
@@ -235,7 +218,8 @@ fn quorum_produces_certificate() {
             epoch: 0,
             block_hash: block.block_hash,
             voter_id: voter.validator_id,
-            signature: keys[i].sign(&block.block_hash).to_bytes().to_vec(),
+            voter_pk: vote_sig(&keys[i], &block.block_hash).public_key,
+            signature: vote_sig(&keys[i], &block.block_hash).signature,
         };
         if let Some(ConsensusAction::BroadcastCertificate(cert)) = collector.receive_vote(vote) {
             assert_eq!(cert.zone_id, 0);
@@ -262,7 +246,7 @@ fn second_proposal_rejected_after_voting() {
         test_config(),
         0,
     );
-    let block_a = match leader.propose(vec![], make_sign_fn(&keys[li])).unwrap() {
+    let block_a = match leader.propose(vec![], &keys[li]).unwrap() {
         ConsensusAction::BroadcastProposal(b) => b,
         _ => panic!("expected proposal"),
     };
@@ -278,11 +262,11 @@ fn second_proposal_rejected_after_voting() {
         1,
     );
 
-    let first_vote = voter.vote_on_proposal(&block_a, make_sign_fn(&keys[voter_idx]));
+    let first_vote = voter.vote_on_proposal(&block_a, &keys[voter_idx]);
     assert!(first_vote.is_some(), "first vote should succeed");
     assert!(voter.proposal_seen(), "proposal_seen should be set");
 
-    let second_vote = voter.vote_on_proposal(&block_a, make_sign_fn(&keys[voter_idx]));
+    let second_vote = voter.vote_on_proposal(&block_a, &keys[voter_idx]);
     assert!(
         second_vote.is_none(),
         "second vote in same round must be rejected"
@@ -305,7 +289,7 @@ fn vote_lock_resets_after_timeout() {
         test_config(),
         0,
     );
-    let block = match leader.propose(vec![], make_sign_fn(&keys[li])).unwrap() {
+    let block = match leader.propose(vec![], &keys[li]).unwrap() {
         ConsensusAction::BroadcastProposal(b) => b,
         _ => panic!("expected proposal"),
     };
@@ -321,7 +305,7 @@ fn vote_lock_resets_after_timeout() {
         1,
     );
 
-    voter.vote_on_proposal(&block, make_sign_fn(&keys[voter_idx]));
+    voter.vote_on_proposal(&block, &keys[voter_idx]);
     assert!(voter.proposal_seen());
 
     voter.timeout_round();
@@ -347,12 +331,12 @@ fn leader_can_self_vote_after_propose() {
         test_config(),
         0,
     );
-    let block = match zc.propose(vec![], make_sign_fn(&keys[li])).unwrap() {
+    let block = match zc.propose(vec![], &keys[li]).unwrap() {
         ConsensusAction::BroadcastProposal(b) => b,
         _ => panic!("expected proposal"),
     };
 
-    let vote = zc.vote_on_proposal(&block, make_sign_fn(&keys[li]));
+    let vote = zc.vote_on_proposal(&block, &keys[li]);
     assert!(
         vote.is_some(),
         "leader must be able to self-vote after proposing"
@@ -438,7 +422,7 @@ fn fork_recovery_adopts_proposal_chain_tip() {
         test_config(),
         0,
     );
-    let block = match leader.propose(vec![], make_sign_fn(&keys[li])).unwrap() {
+    let block = match leader.propose(vec![], &keys[li]).unwrap() {
         ConsensusAction::BroadcastProposal(b) => b,
         _ => panic!("expected proposal"),
     };
@@ -456,14 +440,12 @@ fn fork_recovery_adopts_proposal_chain_tip() {
     );
 
     assert!(
-        voter
-            .vote_on_proposal(&block, make_sign_fn(&keys[voter_idx]))
-            .is_none(),
+        voter.vote_on_proposal(&block, &keys[voter_idx]).is_none(),
         "proposal with mismatched parent should be rejected normally"
     );
 
     voter.enable_fork_recovery();
-    let vote = voter.vote_on_proposal(&block, make_sign_fn(&keys[voter_idx]));
+    let vote = voter.vote_on_proposal(&block, &keys[voter_idx]);
     assert!(
         vote.is_some(),
         "proposal should be accepted after fork recovery is enabled"
@@ -689,7 +671,7 @@ fn fork_recovery_rejects_backward_proposal() {
         test_config(),
         0,
     );
-    let block = match leader.propose(vec![], make_sign_fn(&keys[li])).unwrap() {
+    let block = match leader.propose(vec![], &keys[li]).unwrap() {
         ConsensusAction::BroadcastProposal(b) => b,
         _ => panic!("expected proposal"),
     };
@@ -711,9 +693,7 @@ fn fork_recovery_rejects_backward_proposal() {
 
     voter.enable_fork_recovery();
     assert!(
-        voter
-            .vote_on_proposal(&block, make_sign_fn(&keys[voter_idx]))
-            .is_none(),
+        voter.vote_on_proposal(&block, &keys[voter_idx]).is_none(),
         "proposal at height 0 should be rejected when voter is at height 1"
     );
 }

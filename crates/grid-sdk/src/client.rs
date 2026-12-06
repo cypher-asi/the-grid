@@ -2,8 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use grid_net::{
-    format_zode_id, Addr, NetworkConfig, NetworkEvent, NetworkService, OutboundRequestId,
-    ZodeId,
+    format_zode_id, Addr, NetworkConfig, NetworkEvent, NetworkService, OutboundRequestId, ZodeId,
 };
 use tokio::sync::Mutex;
 

@@ -2397,7 +2397,6 @@ dependencies = [
  "grid-proof-stark",
  "grid-service",
  "hex",
- "indexmap",
  "parking_lot",
  "rand 0.8.8",
  "rand_chacha",

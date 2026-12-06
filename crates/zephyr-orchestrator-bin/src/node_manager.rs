@@ -17,6 +17,9 @@ use crate::state::{
 /// Loopback listen address for local nodes; the OS picks the port.
 const LOCAL_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 
+/// A started node: index, validator id, handle and dialable address.
+type StartedNode = (usize, [u8; 32], Arc<Zode>, Option<Addr>);
+
 pub(crate) struct ManagedNode {
     pub zode: Arc<Zode>,
     #[allow(dead_code)]
@@ -124,7 +127,7 @@ pub(crate) async fn launch_network(
             });
         }
 
-        let mut batch: Vec<(usize, [u8; 32], Arc<Zode>, Option<Addr>)> = Vec::new();
+        let mut batch: Vec<StartedNode> = Vec::new();
         while let Some(res) = set.join_next().await {
             if let Ok(Some(tuple)) = res {
                 batch.push(tuple);
