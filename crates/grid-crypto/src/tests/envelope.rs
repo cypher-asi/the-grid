@@ -65,9 +65,18 @@ fn entry_fields_have_suite_layout() {
     let f = Fixture::new();
     let entry = &f.entry;
     assert_eq!(entry.suite, ENVELOPE_SUITE_V2);
-    assert_eq!(&entry.recipient, f.recipient.public_key().fingerprint().as_bytes());
-    assert_eq!(&entry.sender, f.sender.public_key().fingerprint().as_bytes());
-    assert_eq!(entry.kem_ciphertext.len(), EncapBundle::ML_KEM_1024_ENCODED_LEN);
+    assert_eq!(
+        &entry.recipient,
+        f.recipient.public_key().fingerprint().as_bytes()
+    );
+    assert_eq!(
+        &entry.sender,
+        f.sender.public_key().fingerprint().as_bytes()
+    );
+    assert_eq!(
+        entry.kem_ciphertext.len(),
+        EncapBundle::ML_KEM_1024_ENCODED_LEN
+    );
     assert_eq!(entry.wrapped_key.len(), 24 + 32 + 16);
     assert_eq!(entry.signature.len(), Signature::ML_DSA_87_ENCODED_LEN);
 }
@@ -204,7 +213,10 @@ fn forged_sender_fingerprint_rejected() {
         .expect("sign")
         .to_bytes();
     let err = f.unwrap(&forged).expect_err("forged sender");
-    assert!(matches!(err, CryptoError::EnvelopeSignatureInvalid), "{err:?}");
+    assert!(
+        matches!(err, CryptoError::EnvelopeSignatureInvalid),
+        "{err:?}"
+    );
 }
 
 #[test]
@@ -236,7 +248,10 @@ fn entry_redirected_to_another_recipient_rejected() {
         &f.sector_id,
     )
     .expect_err("redirected");
-    assert!(matches!(err, CryptoError::EnvelopeSignatureInvalid), "{err:?}");
+    assert!(
+        matches!(err, CryptoError::EnvelopeSignatureInvalid),
+        "{err:?}"
+    );
 }
 
 #[test]
@@ -256,7 +271,10 @@ fn wrong_program_or_sector_id_rejected() {
             &sector_id,
         )
         .expect_err("wrong context");
-        assert!(matches!(err, CryptoError::EnvelopeSignatureInvalid), "{err:?}");
+        assert!(
+            matches!(err, CryptoError::EnvelopeSignatureInvalid),
+            "{err:?}"
+        );
     }
 }
 

@@ -50,17 +50,11 @@ git clone https://github.com/cypher-asi/the-grid && cd the-grid
 cargo build
 ```
 
-The [zid](https://github.com/cypher-asi/zid) identity crate is fetched by
-cargo from GitHub, pinned to a commit in `[workspace.dependencies]` in the
-root `Cargo.toml`. To bump it, change that `rev`.
-
-> **Working on zid itself:** to build against a local checkout instead, add
-> this to the root `Cargo.toml` and don't commit it:
->
-> ```toml
-> [patch."https://github.com/cypher-asi/zid.git"]
-> zid = { path = "../zid" }
-> ```
+The zid identity crate lives in this workspace at `crates/zid`, a PQ-only
+fork of [zid](https://github.com/cypher-asi/zid) (ML-DSA-87 signatures,
+ML-KEM-1024 key agreement, `did:zid:` DIDs). `[workspace.dependencies]` in the
+root `Cargo.toml` points at it, so there is nothing to fetch or patch: edit
+`crates/zid` directly.
 
 ### Desktop GUI
 

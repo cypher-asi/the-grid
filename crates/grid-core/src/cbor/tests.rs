@@ -29,13 +29,25 @@ fn round_trips_still_work() {
 
     let blob = serde_bytes::ByteBuf::from(vec![7u8; 300]);
     let bytes = encode_canonical(&blob).unwrap();
-    assert_eq!(decode_canonical::<serde_bytes::ByteBuf>(&bytes).unwrap(), blob);
+    assert_eq!(
+        decode_canonical::<serde_bytes::ByteBuf>(&bytes).unwrap(),
+        blob
+    );
 
     let map: BTreeMap<String, u32> = [("z".into(), 1), ("a".into(), 2)].into();
     let bytes = encode_canonical(&map).unwrap();
-    assert_eq!(decode_canonical::<BTreeMap<String, u32>>(&bytes).unwrap(), map);
+    assert_eq!(
+        decode_canonical::<BTreeMap<String, u32>>(&bytes).unwrap(),
+        map
+    );
 
-    for value in [WithOptional { a: 1, note: None }, WithOptional { a: 1, note: Some(9) }] {
+    for value in [
+        WithOptional { a: 1, note: None },
+        WithOptional {
+            a: 1,
+            note: Some(9),
+        },
+    ] {
         let bytes = encode_canonical(&value).unwrap();
         assert_eq!(decode_canonical::<WithOptional>(&bytes).unwrap(), value);
     }
@@ -62,7 +74,10 @@ fn non_canonical_integers_rejected() {
     let cases: &[(&str, &[u8])] = &[
         ("1 as one-byte argument", &[0x18, 0x01]),
         ("1 as two-byte argument", &[0x19, 0x00, 0x01]),
-        ("1 as eight-byte argument", &[0x1b, 0, 0, 0, 0, 0, 0, 0, 0x01]),
+        (
+            "1 as eight-byte argument",
+            &[0x1b, 0, 0, 0, 0, 0, 0, 0, 0x01],
+        ),
     ];
     for (name, bytes) in cases {
         assert!(decode_canonical::<u64>(bytes).is_err(), "{name}");

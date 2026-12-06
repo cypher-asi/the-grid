@@ -656,7 +656,11 @@ sign data or identify itself to peers must manage its own key material.
 ### Design
 
 Expose a read-only `NodeIdentity` through `ServiceContext` that wraps the
-Zode's existing Ed25519 keypair.
+Zode's existing node keypair. That is the transport (libp2p) key, which PQ
+Phase 4 replaces with an ML-DSA-87 key; it is separate from zid identities
+(ML-DSA-87 keys named by `did:zid:` fingerprint DIDs). Program message
+authenticity does not come from this key but from the ML-DSA-87 writer
+signature on each sector append (PQ Phase 3, p3-write-auth).
 
 ### Implementation
 
@@ -665,7 +669,7 @@ Zode's existing Ed25519 keypair.
 ```rust
 /// Read-only view of the Zode's node identity.
 ///
-/// Provides the node's peer ID and Ed25519 signing capability.
+/// Provides the node's peer ID and node-key signing capability.
 pub struct NodeIdentity {
     zode_id: String,
     public_key: Vec<u8>,
@@ -702,8 +706,8 @@ impl ServiceContext {
 
 #### 5c. Build in Zode startup
 
-In `Zode::start`, after creating the `NetworkService`, extract the keypair's
-Ed25519 signing key and build a `NodeIdentity`.  Pass it through
+In `Zode::start`, after creating the `NetworkService`, extract the node
+signing key and build a `NodeIdentity`.  Pass it through
 `ServiceRegistry` into each `ServiceContext`.
 
 The libp2p `Keypair` is already available.  Use `keypair.sign(data)` for the
@@ -712,7 +716,7 @@ signing closure.
 ### Tests
 
 - `identity().zode_id()` matches the Zode's actual peer ID.
-- `identity().sign(data)` produces a valid Ed25519 signature verifiable with
+- `identity().sign(data)` produces a signature verifiable with
   `identity().public_key()`.
 
 ---

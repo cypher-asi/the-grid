@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use eframe::egui;
 use zid::{
-    derive_machine_keypair_from_shares, ed25519_to_did_key, generate_identity, verify_shares,
-    IdentityId, MachineId, MachineKeyCapabilities, ShamirShare,
+    derive_machine_keypair_from_shares, generate_identity, verify_shares, IdentityId, MachineId,
+    MachineKeyCapabilities, ShamirShare,
 };
 
 use crate::app::ZodeApp;
@@ -340,7 +340,7 @@ fn auto_derive_machine_key(app: &mut ZodeApp) {
     match result {
         Ok(kp) => {
             let pk = kp.public_key();
-            let did = ed25519_to_did_key(&pk.ed25519_bytes());
+            let did = pk.did();
             let keypair = Arc::new(kp);
             app.identity_state.machine_keys.push(DerivedMachineKey {
                 machine_id: machine_id_bytes,

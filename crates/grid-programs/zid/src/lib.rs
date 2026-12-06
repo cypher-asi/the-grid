@@ -2,7 +2,7 @@
 
 mod zid;
 
-pub use zid::{ZidDescriptor, ZidMessage};
+pub use crate::zid::{ZidDescriptor, ZidMessage};
 
 #[cfg(test)]
 mod tests;

@@ -82,41 +82,29 @@ pub fn sector_decrypt_poseidon(
     Ok(plaintext)
 }
 
-/// Decrypt Poseidon ciphertext and verify the sender's hybrid signature.
+/// Decrypt Poseidon ciphertext and decode it as an Interlink [`ZMessage`].
 ///
-/// `resolve_key` maps a sender DID to their `IdentityVerifyingKey`.
+/// Messages no longer carry an inner signature (an ML-DSA-87 signature does
+/// not fit the 4 KB proof bucket), so the status is always
+/// [`SignatureStatus::NoSignature`] and `resolve_key` is not called.
+///
+/// [`ZMessage`]: grid_programs_interlink::ZMessage
 pub fn sector_decrypt_and_verify<F>(
     ciphertext: &[u8],
     sector_key: &SectorKey,
     program_id: &ProgramId,
     sector_id: &SectorId,
-    resolve_key: F,
+    _resolve_key: F,
 ) -> Result<(Vec<u8>, SignatureStatus), SdkError>
 where
     F: FnOnce(&str) -> Option<zid::IdentityVerifyingKey>,
 {
     let plaintext = sector_decrypt_poseidon(ciphertext, sector_key, program_id, sector_id)?;
-    let msg: grid_programs_interlink::ZMessage =
+    let _msg: grid_programs_interlink::ZMessage =
         grid_core::decode_canonical(&plaintext).map_err(SdkError::Core)?;
-
-    if msg.signature.is_empty() {
-        return Ok((plaintext, SignatureStatus::NoSignature));
-    }
-
-    let status = match resolve_key(&msg.sender_did) {
-        Some(vk) => {
-            let signable = msg.signable_bytes().map_err(SdkError::Core)?;
-            let sig = zid::HybridSignature::from_bytes(&msg.signature)
-                .map_err(|e| SdkError::Other(format!("bad signature bytes: {e}")))?;
-            match vk.verify(&signable, &sig) {
-                Ok(()) => SignatureStatus::Verified,
-                Err(_) => SignatureStatus::Failed,
-            }
-        }
-        None => SignatureStatus::UnknownSender,
-    };
-
-    Ok((plaintext, status))
+    // p3-write-auth: the ML-DSA-87 writer signature on the sector append
+    // replaces the inner message signature; verify it there.
+    Ok((plaintext, SignatureStatus::NoSignature))
 }
 
 /// Append an entry to a sector log via a connected Zode.

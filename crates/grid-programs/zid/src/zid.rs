@@ -1,5 +1,6 @@
 use grid_core::{CborType, FieldDef, FieldSchema, GridError, ProgramId, ProofSystem};
 use serde::{Deserialize, Serialize};
+use zid::{Fingerprint, IdentityVerifyingKey};
 
 /// Maximum input size for ZID decode operations (64 KiB).
 const MAX_INPUT_SIZE: usize = 64 * 1024;
@@ -55,7 +56,7 @@ impl ZidDescriptor {
                     optional: false,
                 },
                 FieldDef {
-                    key: "signature".into(),
+                    key: "owner_key".into(),
                     value_type: CborType::ByteString,
                     optional: false,
                 },
@@ -97,33 +98,41 @@ impl ZidDescriptor {
 }
 
 /// A ZID identity message (claim or update).
+///
+/// The record publishes the owner's full ML-DSA-87 identity verifying key;
+/// `owner_did` is its `did:zid:` fingerprint. The message carries no inner
+/// signature: an ML-DSA-87 signature (4,627 bytes) next to the key would not
+/// fit the 4 KB Groth16 proof bucket. Authenticity comes from the ML-DSA-87
+/// writer signature on the sector append (p3-write-auth).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ZidMessage {
-    /// DID of the identity owner.
+    /// `did:zid:` fingerprint DID of the identity owner.
     pub owner_did: String,
+    /// The owner's encoded `zid::IdentityVerifyingKey`
+    /// (`IdentityVerifyingKey::to_bytes()`).
+    #[serde(with = "serde_bytes")]
+    pub owner_key: Vec<u8>,
     /// Display name (optional).
     pub display_name: Option<String>,
     /// Timestamp of the claim (milliseconds since epoch).
     pub timestamp_ms: u64,
-    /// PQ-hybrid signature: `HybridSignature::to_bytes()`.
-    #[serde(with = "serde_bytes", default)]
-    pub signature: Vec<u8>,
 }
 
 impl ZidMessage {
-    /// Canonical CBOR of all fields EXCEPT `signature`.
-    pub fn signable_bytes(&self) -> Result<Vec<u8>, GridError> {
-        #[derive(Serialize)]
-        struct Signable<'a> {
-            owner_did: &'a str,
-            display_name: &'a Option<String>,
-            timestamp_ms: u64,
+    /// Check that `owner_key` decodes as an identity verifying key and that
+    /// its fingerprint is the one `owner_did` names (constant-time compare).
+    pub fn verify_owner(&self) -> Result<(), GridError> {
+        let key = IdentityVerifyingKey::from_bytes(&self.owner_key)
+            .map_err(|e| GridError::InvalidPayload(format!("ZID owner_key: {e}")))?;
+        let claimed = Fingerprint::from_did(&self.owner_did)
+            .map_err(|e| GridError::InvalidPayload(format!("ZID owner_did: {e}")))?;
+        if key.fingerprint() == claimed {
+            Ok(())
+        } else {
+            Err(GridError::InvalidPayload(
+                "ZID owner_key does not match owner_did".into(),
+            ))
         }
-        grid_core::encode_canonical(&Signable {
-            owner_did: &self.owner_did,
-            display_name: &self.display_name,
-            timestamp_ms: self.timestamp_ms,
-        })
     }
 
     /// Encode to canonical CBOR bytes.

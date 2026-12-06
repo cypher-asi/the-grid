@@ -31,17 +31,18 @@ pub struct StoreRequest {
     pub proof: Option<Vec<u8>>,
     pub key_envelope: Option<KeyEnvelope>,  // wrapped SectorKey(s) for recipients
     // --- signing fields ---
-    pub machine_did: String,                // did:key of the signing machine
-    pub signature: HybridSignature,         // Ed25519 (64 B) + ML-DSA-65 (3,309 B)
+    pub machine_did: String,                // did:zid: fingerprint DID of the signing machine
+    pub signature: Signature,               // ML-DSA-87 (1 + 4,627 B)
 }
 ```
 
 ### Signed payload
 
 - **What is signed:** canonical CBOR encoding of `(program_id, cid, optional head hash, timestamp)` — prevents replay and binds the signature to the content.
-- **Signature format:** `HybridSignature` from `zid` — always contains both Ed25519 (64 bytes) and ML-DSA-65 (3,309 bytes). Raw binary serialization: `ed25519 (64 B) || ml_dsa (3,309 B)` via `HybridSignature::to_bytes()`/`from_bytes()`. Within CBOR protocol messages, the signature fields (`ed25519: [u8; 64]`, `ml_dsa: Vec<u8>`) are encoded as CBOR byte strings.
-- **Verification:** Zodes verify via `MachinePublicKey::verify(msg, sig)`, which checks **both** Ed25519 and ML-DSA-65 components. The `MachinePublicKey` is resolved from `machine_did` (see [10-crypto](10-crypto.md) for DID encoding).
-- **Wire cost:** hybrid signatures add ~3.3 KB per signed message; envelope entries add ~1.2 KB per recipient. For store-heavy workloads this is acceptable; the sector ciphertext itself is typically much larger.
+- **Signature format:** `Signature` from `zid`: an algorithm id byte (1 = ML-DSA-87) followed by the 4,627-byte ML-DSA-87 signature, via `Signature::to_bytes()`/`from_bytes()`. Within CBOR protocol messages it is a CBOR byte string. There is no classical signature and no fallback.
+- **Verification:** Zodes verify via `MachinePublicKey::verify(msg, sig)` (ML-DSA-87). `machine_did` is a `did:zid:` fingerprint, so it names the key but does not contain it; the verifier needs the full `MachinePublicKey` and checks that its fingerprint matches the DID (see [10-crypto](10-crypto.md) for DID encoding).
+- **Message authenticity:** Interlink and ZID payloads carry no inner signature (an ML-DSA-87 signature does not fit their 4 KB proof bucket). Every sector append, direct or gossiped, carries the ML-DSA-87 writer signature outside the ciphertext instead (PQ Phase 3, p3-write-auth).
+- **Wire cost:** a signature adds about 4.6 KB per signed message; a signed key-envelope entry (suite 1) adds about 6.3 KB per recipient. The sector ciphertext itself is typically much larger.
 
 ### StoreResponse
 
@@ -61,7 +62,7 @@ pub struct FetchRequest {
     pub by_sector_id: Option<SectorId>,
     // Optional signing (lower priority; Zode may serve anyone)
     pub machine_did: Option<String>,
-    pub signature: Option<HybridSignature>,
+    pub signature: Option<Signature>,
 }
 ```
 
@@ -77,7 +78,7 @@ pub struct FetchResponse {
 
 ### Head updates
 
-`Head` gains an optional `signature: HybridSignature` field so head lineage has cryptographic attribution. Field names match the canonical definition in [11-core-types](11-core-types.md):
+`Head` gains an optional `signature: Signature` (ML-DSA-87) field so head lineage has cryptographic attribution. Field names match the canonical definition in [11-core-types](11-core-types.md):
 
 ```rust
 pub struct Head {
@@ -88,7 +89,7 @@ pub struct Head {
     pub prev_head_cid: Option<Cid>,
     pub timestamp_ms: u64,
     // --- added for protocol ---
-    pub signature: Option<HybridSignature>,  // signed by the updating machine
+    pub signature: Option<Signature>,  // ML-DSA-87, signed by the updating machine
 }
 ```
 
@@ -138,8 +139,8 @@ sequenceDiagram
     participant Z1 as Zode 1
     participant Z2 as Zode 2
     C->>C: Sign(program_id, cid, head_hash, timestamp)
-    C->>Z1: StoreRequest + HybridSignature + machine_did
-    C->>Z2: StoreRequest + HybridSignature + machine_did
+    C->>Z1: StoreRequest + Signature + machine_did
+    C->>Z2: StoreRequest + Signature + machine_did
     Z1->>Z1: Verify signature (if strict)
     Z2->>Z2: Verify signature (if strict)
     Z1-->>C: StoreResponse
@@ -172,4 +173,4 @@ sequenceDiagram
 
 - **Crate:** `grid-net`. Implements wire format, request-response, and discovery; used by `zode` and `grid-sdk`.
 - **06-zode and 09-sdk** reference this spec for message shapes and replication semantics.
-- **Signing:** `zid` types (`HybridSignature`, `MachineKeyPair`, `MachinePublicKey`) are used for request signing and verification. SDK signs via `MachineKeyPair::sign()`; Zodes verify via `MachinePublicKey::verify()`. See [10-crypto](10-crypto.md) for full API.
+- **Signing:** `zid` types (`Signature`, `MachineKeyPair`, `MachinePublicKey`) are used for request signing and verification. SDK signs via `MachineKeyPair::sign()`; Zodes verify via `MachinePublicKey::verify()`. See [10-crypto](10-crypto.md) for full API.

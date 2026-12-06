@@ -64,11 +64,6 @@ impl InterlinkDescriptor {
                     optional: false,
                 },
                 FieldDef {
-                    key: "signature".into(),
-                    value_type: CborType::ByteString,
-                    optional: false,
-                },
-                FieldDef {
                     key: "timestamp_ms".into(),
                     value_type: CborType::UnsignedInt,
                     optional: false,
@@ -170,11 +165,12 @@ pub fn sector_id_for_message(
 /// An Interlink message.
 ///
 /// Size limit: [`MAX_MESSAGE_SIZE`] (64 KiB) for the canonical CBOR encoding.
-/// The `signature` field carries a PQ-hybrid signature (Ed25519 + ML-DSA-65)
-/// produced by the sender's `IdentitySigningKey`.
+/// The message carries no inner signature: an ML-DSA-87 signature (4,627
+/// bytes) does not fit the 4 KB Groth16 proof bucket. Authenticity comes
+/// from the ML-DSA-87 writer signature on the sector append (p3-write-auth).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ZMessage {
-    /// DID of the sender.
+    /// `did:zid:` fingerprint DID of the sender.
     pub sender_did: String,
     /// Channel this message belongs to.
     pub channel_id: ChannelId,
@@ -182,69 +178,9 @@ pub struct ZMessage {
     pub content: String,
     /// Timestamp (milliseconds since epoch).
     pub timestamp_ms: u64,
-    /// PQ-hybrid signature: `HybridSignature::to_bytes()` (Ed25519 64 || ML-DSA-65 3309).
-    #[serde(with = "serde_bytes", default)]
-    pub signature: Vec<u8>,
 }
 
 impl ZMessage {
-    /// Build a signed message.
-    ///
-    /// `sign_fn` receives the canonical signable bytes and must return the
-    /// serialised signature (e.g. `HybridSignature::to_bytes()`).
-    pub fn new_signed(
-        sender_did: String,
-        channel_id: ChannelId,
-        content: String,
-        timestamp_ms: u64,
-        sign_fn: impl FnOnce(&[u8]) -> Vec<u8>,
-    ) -> Result<Self, GridError> {
-        let mut msg = Self {
-            sender_did,
-            channel_id,
-            content,
-            timestamp_ms,
-            signature: Vec::new(),
-        };
-        let signable = msg.signable_bytes()?;
-        msg.signature = sign_fn(&signable);
-        Ok(msg)
-    }
-
-    /// Verify the embedded signature against [`signable_bytes()`](Self::signable_bytes).
-    ///
-    /// `verify_fn` receives `(signable_bytes, signature_bytes)` and returns
-    /// `true` when the signature is valid.  Returns `Ok(false)` when the
-    /// signature field is empty (unsigned message).
-    pub fn verify_signature(
-        &self,
-        verify_fn: impl FnOnce(&[u8], &[u8]) -> bool,
-    ) -> Result<bool, GridError> {
-        if self.signature.is_empty() {
-            return Ok(false);
-        }
-        let signable = self.signable_bytes()?;
-        Ok(verify_fn(&signable, &self.signature))
-    }
-
-    /// Canonical CBOR of all fields EXCEPT `signature`.
-    /// This is the payload that gets signed and later verified.
-    pub fn signable_bytes(&self) -> Result<Vec<u8>, GridError> {
-        #[derive(Serialize)]
-        struct Signable<'a> {
-            sender_did: &'a str,
-            channel_id: &'a ChannelId,
-            content: &'a str,
-            timestamp_ms: u64,
-        }
-        grid_core::encode_canonical(&Signable {
-            sender_did: &self.sender_did,
-            channel_id: &self.channel_id,
-            content: &self.content,
-            timestamp_ms: self.timestamp_ms,
-        })
-    }
-
     /// Encode to canonical CBOR bytes, enforcing the size limit.
     pub fn encode_canonical(&self) -> Result<Vec<u8>, GridError> {
         let bytes = grid_core::encode_canonical(self)?;

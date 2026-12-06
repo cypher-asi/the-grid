@@ -59,11 +59,10 @@ fn sector_id_for_channel_consistency() {
 #[test]
 fn zmessage_round_trip() {
     let msg = ZMessage {
-        sender_did: "did:key:z6Mk...".into(),
+        sender_did: "did:zid:sender".into(),
         channel_id: ChannelId::from_str_id("general"),
         content: "Hello, world!".into(),
         timestamp_ms: 1700000000000,
-        signature: vec![],
     };
     let bytes = msg.encode_canonical().expect("encode");
     let decoded = ZMessage::decode_canonical(&bytes).expect("decode");
@@ -74,11 +73,10 @@ fn zmessage_round_trip() {
 fn zmessage_size_limit() {
     let large_content = "x".repeat(100_000);
     let msg = ZMessage {
-        sender_did: "did:key:z6Mk...".into(),
+        sender_did: "did:zid:sender".into(),
         channel_id: ChannelId::from_str_id("big"),
         content: large_content,
         timestamp_ms: 0,
-        signature: vec![],
     };
     let result = msg.encode_canonical();
     assert!(result.is_err());
@@ -94,24 +92,24 @@ fn test_channel_id_reserved() {
 #[test]
 fn sector_id_for_message_deterministic() {
     let ch = ChannelId::from_str_id("general");
-    let s1 = sector_id_for_message(&ch, 1700000000000, "did:key:z6Mk...");
-    let s2 = sector_id_for_message(&ch, 1700000000000, "did:key:z6Mk...");
+    let s1 = sector_id_for_message(&ch, 1700000000000, "did:zid:sender");
+    let s2 = sector_id_for_message(&ch, 1700000000000, "did:zid:sender");
     assert_eq!(s1, s2);
 }
 
 #[test]
 fn sector_id_for_message_differs_by_timestamp() {
     let ch = ChannelId::from_str_id("general");
-    let s1 = sector_id_for_message(&ch, 1700000000000, "did:key:z6Mk...");
-    let s2 = sector_id_for_message(&ch, 1700000000001, "did:key:z6Mk...");
+    let s1 = sector_id_for_message(&ch, 1700000000000, "did:zid:sender");
+    let s2 = sector_id_for_message(&ch, 1700000000001, "did:zid:sender");
     assert_ne!(s1, s2);
 }
 
 #[test]
 fn sector_id_for_message_differs_by_sender() {
     let ch = ChannelId::from_str_id("general");
-    let s1 = sector_id_for_message(&ch, 1700000000000, "did:key:alice");
-    let s2 = sector_id_for_message(&ch, 1700000000000, "did:key:bob");
+    let s1 = sector_id_for_message(&ch, 1700000000000, "did:zid:alice");
+    let s2 = sector_id_for_message(&ch, 1700000000000, "did:zid:bob");
     assert_ne!(s1, s2);
 }
 
@@ -119,8 +117,8 @@ fn sector_id_for_message_differs_by_sender() {
 fn sector_id_for_message_differs_by_channel() {
     let ch1 = ChannelId::from_str_id("general");
     let ch2 = ChannelId::from_str_id("random");
-    let s1 = sector_id_for_message(&ch1, 1700000000000, "did:key:z6Mk...");
-    let s2 = sector_id_for_message(&ch2, 1700000000000, "did:key:z6Mk...");
+    let s1 = sector_id_for_message(&ch1, 1700000000000, "did:zid:sender");
+    let s2 = sector_id_for_message(&ch2, 1700000000000, "did:zid:sender");
     assert_ne!(s1, s2);
 }
 
@@ -135,11 +133,10 @@ fn sector_id_for_message_differs_from_channel_sector() {
 #[test]
 fn zmessage_empty_content() {
     let msg = ZMessage {
-        sender_did: "did:key:z6Mk...".into(),
+        sender_did: "did:zid:sender".into(),
         channel_id: ChannelId::new(vec![1, 2, 3]),
         content: String::new(),
         timestamp_ms: 42,
-        signature: vec![],
     };
     let bytes = msg.encode_canonical().expect("encode");
     let decoded = ZMessage::decode_canonical(&bytes).expect("decode");
@@ -147,48 +144,36 @@ fn zmessage_empty_content() {
 }
 
 #[test]
-fn zmessage_with_signature_round_trip() {
-    let msg = ZMessage {
-        sender_did: "did:key:z6Mk...".into(),
-        channel_id: ChannelId::from_str_id("general"),
-        content: "signed message".into(),
-        timestamp_ms: 1700000000000,
-        signature: vec![0xDE, 0xAD, 0xBE, 0xEF],
-    };
-    let bytes = msg.encode_canonical().expect("encode");
-    let decoded = ZMessage::decode_canonical(&bytes).expect("decode");
-    assert_eq!(msg, decoded);
-}
-
-#[test]
-fn zmessage_signable_bytes_excludes_signature() {
-    let msg1 = ZMessage {
-        sender_did: "did:key:z6Mk...".into(),
-        channel_id: ChannelId::from_str_id("general"),
-        content: "same content".into(),
-        timestamp_ms: 1700000000000,
-        signature: vec![1, 2, 3],
-    };
-    let msg2 = ZMessage {
-        sender_did: "did:key:z6Mk...".into(),
-        channel_id: ChannelId::from_str_id("general"),
-        content: "same content".into(),
-        timestamp_ms: 1700000000000,
-        signature: vec![4, 5, 6],
-    };
-    let sb1 = msg1.signable_bytes().expect("signable_bytes 1");
-    let sb2 = msg2.signable_bytes().expect("signable_bytes 2");
-    assert_eq!(sb1, sb2);
-}
-
-#[test]
-fn interlink_field_schema_has_signature_field() {
+fn interlink_field_schema_matches_message_fields() {
     let schema = InterlinkDescriptor::field_schema();
-    let has_sig = schema.fields.iter().any(|f| f.key == "signature");
-    assert!(
-        has_sig,
-        "Interlink field schema must contain a 'signature' field"
+    let keys: Vec<&str> = schema.fields.iter().map(|f| f.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        ["channel_id", "content", "sender_did", "timestamp_ms"]
     );
+    assert!(schema.fields.iter().all(|f| !f.optional));
+}
+
+#[test]
+fn zmessage_encoding_has_exactly_the_schema_fields() {
+    let msg = ZMessage {
+        sender_did: "did:zid:sender".into(),
+        channel_id: ChannelId::from_str_id("general"),
+        content: "hi".into(),
+        timestamp_ms: 1,
+    };
+    let bytes = msg.encode_canonical().expect("encode");
+    let value: ciborium::Value = ciborium::from_reader(bytes.as_slice()).expect("cbor");
+    let map = value.as_map().expect("map");
+    let mut keys: Vec<&str> = map
+        .iter()
+        .map(|(k, _)| k.as_text().expect("text key"))
+        .collect();
+    keys.sort_unstable();
+    let schema = InterlinkDescriptor::field_schema();
+    let mut schema_keys: Vec<&str> = schema.fields.iter().map(|f| f.key.as_str()).collect();
+    schema_keys.sort_unstable();
+    assert_eq!(keys, schema_keys);
 }
 
 #[test]

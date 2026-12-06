@@ -185,6 +185,9 @@ impl DisplayMessage {
 }
 
 /// Signature verification status for display purposes.
+// `Verified` and `Failed` are constructed again once p3-write-auth checks
+// the append writer signature.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SignatureStatus {
     None,

@@ -14,7 +14,7 @@ This document defines the language, crate-per-layer layout, API and tooling rule
 
 | Crate | Path | Purpose | Grid deps |
 |-------|------|---------|----------|
-| zid | `crates/zid` | PQ-Hybrid key generation, HKDF derivation, Ed25519 + ML-DSA-65 signing, ML-KEM-768 encapsulation, DID:key encoding/decoding (zero-id compatible) | (none) |
+| zid | `crates/zid` | PQ-only key generation, HKDF-SHA-512 derivation, ML-DSA-87 signing, ML-KEM-1024 encapsulation, `did:zid:` fingerprint DIDs, Shamir helpers | (none) |
 | grid-core | `crates/grid-core` | Shared types, identifiers, serialization, hashing | (none) |
 | grid-crypto | `crates/grid-crypto` | Client-side encryption; ciphertext-at-rest; SectorKey wrapping | zid, grid-core |
 | grid-storage | `crates/grid-storage` | RocksDB abstraction; only crate that touches RocksDB | grid-core |
@@ -70,7 +70,7 @@ flowchart TB
 
 ## Crate boundaries (rules)
 
-- **zid:** No Grid dependencies. Shared with zid and any other project needing the PQ-Hybrid key hierarchy. Public API: `NeuralKey`, `IdentitySigningKey`, `IdentityVerifyingKey`, `MachineKeyPair`, `MachinePublicKey`, `MachineKeyCapabilities`, `HybridSignature`, `SharedSecret`, `EncapBundle`, `CryptoError`; top-level functions `derive_identity_signing_key`, `derive_machine_keypair`, `ed25519_to_did_key`, `did_key_to_ed25519`. `grid-crypto` and `grid-sdk` depend on it; Zodes verify signatures using `MachinePublicKey::verify()` re-exported through `grid-crypto`.
+- **zid:** No Grid dependencies. A PQ-only fork of the upstream zid crate, vendored in this workspace. Public API: `NeuralKey`, `IdentitySigningKey`, `IdentityVerifyingKey`, `MachineKeyPair`, `MachinePublicKey`, `MachineKeyCapabilities`, `Signature` (ML-DSA-87), `Fingerprint` (`did:zid:` DIDs), `SharedSecret`, `EncapBundle` (ML-KEM-1024), `CryptoError`; top-level functions `derive_identity_signing_key`, `derive_machine_keypair` and the Shamir share helpers. There is no Ed25519, X25519 or `did:key` support. `grid-crypto` and `grid-sdk` depend on it; Zodes verify signatures using `MachinePublicKey::verify()` re-exported through `grid-crypto`.
 - **RocksDB:** No RocksDB outside `grid-storage`. All block/head/index persistence goes through `grid-storage` APIs.
 - **libp2p:** No direct libp2p outside `grid-net`. Zode and SDK use `grid-net` for discovery, connect, send/receive, and topic subscription.
 - **Public APIs:** Each crate exposes a minimal, stable public API; internal modules may change without semver bump for non-public items.

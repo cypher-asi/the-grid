@@ -9,3 +9,7 @@ license = "MIT OR Apache-2.0"
 grid-core = { path = "../../grid-core" }
 serde = { version = "1", features = ["derive"] }
 serde_bytes = "0.11"
+zid = { workspace = true }
+
+[dev-dependencies]
+zid = { workspace = true, features = ["testkit"] }

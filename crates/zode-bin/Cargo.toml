@@ -20,7 +20,7 @@ grid-net = { path = "../grid-net" }
 grid-crypto = { path = "../grid-crypto" }
 grid-sdk = { path = "../grid-sdk" }
 grid-proof-groth16 = { path = "../grid-proof-groth16" }
-zid = { workspace = true, features = ["testkit"] }
+zid = { workspace = true }
 rand = "0.8"
 eframe = "0.33"
 egui_extras = { version = "0.33", features = ["image"] }

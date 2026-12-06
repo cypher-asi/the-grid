@@ -84,7 +84,7 @@ pub(crate) fn shorten_id(id: &str, prefix_len: usize, suffix_len: usize) -> Stri
 /// only the last `tail_chars` unique characters.
 pub(crate) fn shorten_zid(id: &str, tail_chars: usize) -> String {
     const ZODE_PREFIX: &str = "Zx12D3KooW";
-    const DID_PREFIX: &str = "did:key:z6Mk";
+    const DID_PREFIX: &str = zid::DID_PREFIX;
     if let Some(unique) = id.strip_prefix(ZODE_PREFIX) {
         let n = tail_chars.min(unique.len());
         format!("Zx..{}", &unique[unique.len() - n..])

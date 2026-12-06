@@ -2807,6 +2807,7 @@ dependencies = [
 name = "grid-programs-interlink"
 version = "0.2.0"
 dependencies = [
+ "ciborium",
  "grid-core",
  "grid-programs-zid",
  "serde",
@@ -2837,6 +2838,7 @@ dependencies = [
  "grid-core",
  "serde",
  "serde_bytes",
+ "zid",
 ]
 
 [[package]]
