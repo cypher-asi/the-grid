@@ -15,8 +15,13 @@
 //!
 //! Readers get the writers next to the entries from [`sector_read_log`] and
 //! check them with [`sector_decrypt_and_verify`] or [`sector_verify_public`].
+//!
+//! Encrypted Interlink channels publish their keys as public
+//! [`ChannelKeyRecord`](grid_programs_interlink::ChannelKeyRecord) entries;
+//! see [`channel`] for publishing them and choosing the one to trust.
 
 mod append;
+pub mod channel;
 mod verify;
 
 use grid_core::{
@@ -32,6 +37,10 @@ use crate::error::SdkError;
 pub use append::{
     encrypted_append_request, public_append_request, sector_append_encrypted, sector_append_public,
     sign_encrypted_entry,
+};
+pub use channel::{
+    channel_key_record_request, latest_channel_key_record, latest_channel_key_record_in_log,
+    publish_channel_key_record, read_channel_key_record,
 };
 pub use grid_core::{ChannelMode, WriterSignature};
 pub use grid_crypto::{derive_sector_id, AppendSigner, CryptoError};
