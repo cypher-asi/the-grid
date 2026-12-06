@@ -49,7 +49,7 @@ pub struct ZephyrConfig {
     /// identity. The validator list is auto-populated on start.
     #[serde(default)]
     pub self_validate: bool,
-    /// When true, Groth16 spend-proof verification is skipped for all
+    /// When true, spend-proof verification is skipped for all
     /// transactions.  Useful for load testing with dummy proofs.
     /// Production deployments should set this to `false`.
     #[serde(default = "default_skip_proof_verification")]

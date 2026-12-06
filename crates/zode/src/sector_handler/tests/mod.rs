@@ -56,6 +56,21 @@ fn handler_with(
     max_per_program_bytes: Option<u64>,
     rules: HashMap<ProgramId, ProgramRules>,
 ) -> Handler {
+    handler_with_registry(
+        storage,
+        max_per_program_bytes,
+        rules,
+        ProofVerifierRegistry::new(),
+    )
+}
+
+/// Like [`handler_with`], verifying proofs with `registry`.
+fn handler_with_registry(
+    storage: &Arc<RocksStorage>,
+    max_per_program_bytes: Option<u64>,
+    rules: HashMap<ProgramId, ProgramRules>,
+    registry: ProofVerifierRegistry,
+) -> Handler {
     let limits = SectorLimitsConfig {
         max_per_program_bytes,
         ..SectorLimitsConfig::default()
@@ -68,7 +83,7 @@ fn handler_with(
         limits,
         SectorFilter::All,
         Arc::new(ZodeMetrics::default()),
-        Arc::new(ProofVerifierRegistry::new()),
+        Arc::new(registry),
         rules,
     )
 }

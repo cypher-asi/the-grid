@@ -200,7 +200,7 @@ pub enum GossipRejectReason {
     CiphertextMalformed,
     /// The ciphertext hash in the proof does not match the payload.
     CiphertextHashMismatch,
-    /// The Groth16/ZK proof did not verify.
+    /// The STARK shape proof did not verify.
     ProofVerificationFailed { detail: String },
     /// The program is at its per-program storage quota.
     QuotaExceeded { used: u64, max: u64 },
@@ -212,8 +212,9 @@ pub enum GossipRejectReason {
     WriterNotAllowed,
     /// The program does not allow the append's channel mode.
     ModeNotAllowed,
-    /// A public entry carries a shape proof; public entries are checked
-    /// against the field schema instead.
+    /// The entry carries a shape proof the program does not take: public
+    /// entries are checked against the field schema instead, and programs
+    /// without a proof system accept no proofs.
     ProofNotAllowed,
     /// A public entry does not match the program's schema or record format.
     SchemaViolation { detail: String },
@@ -245,7 +246,7 @@ impl fmt::Display for GossipRejectReason {
             Self::WriterSignatureInvalid => write!(f, "writer signature invalid"),
             Self::WriterNotAllowed => write!(f, "writer not allowed by write policy"),
             Self::ModeNotAllowed => write!(f, "channel mode not allowed"),
-            Self::ProofNotAllowed => write!(f, "public entry carries a shape proof"),
+            Self::ProofNotAllowed => write!(f, "shape proof not accepted for this entry"),
             Self::SchemaViolation { detail } => write!(f, "schema violation: {detail}"),
             Self::StorageError { detail } => write!(f, "storage error: {detail}"),
         }

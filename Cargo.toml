@@ -5,7 +5,7 @@ members = [
   "crates/grid-crypto",
   "crates/grid-storage",
   "crates/grid-proof",
-  "crates/grid-proof-groth16",
+  "crates/grid-proof-stark",
   "crates/grid-net",
   "crates/zode",
   "crates/grid-rpc",
@@ -25,5 +25,78 @@ members = [
   "crates/zid",
 ]
 
+# Plonky3 0.8 needs Rust 1.93 (`maybe_uninit_slice`). Crates inherit this
+# with `rust-version.workspace = true`.
+[workspace.package]
+rust-version = "1.93"
+
 [workspace.dependencies]
 zid = { path = "crates/zid" }
+
+# Proving and verifying STARKs unoptimized takes minutes; optimize the
+# Plonky3 crates and the proof crate even in dev and test builds.
+#
+# `panic` must stay "unwind" in every profile: the STARK verifier catches
+# upstream panics on malformed proofs and counts them as rejections.
+[profile.dev.package.p3-air]
+opt-level = 3
+
+[profile.dev.package.p3-challenger]
+opt-level = 3
+
+[profile.dev.package.p3-commit]
+opt-level = 3
+
+[profile.dev.package.p3-dft]
+opt-level = 3
+
+[profile.dev.package.p3-field]
+opt-level = 3
+
+[profile.dev.package.p3-fri]
+opt-level = 3
+
+[profile.dev.package.p3-keccak]
+opt-level = 3
+
+[profile.dev.package.p3-koala-bear]
+opt-level = 3
+
+[profile.dev.package.p3-matrix]
+opt-level = 3
+
+[profile.dev.package.p3-maybe-rayon]
+opt-level = 3
+
+[profile.dev.package.p3-mds]
+opt-level = 3
+
+[profile.dev.package.p3-merkle-tree]
+opt-level = 3
+
+[profile.dev.package.p3-monty-31]
+opt-level = 3
+
+[profile.dev.package.p3-poseidon1]
+opt-level = 3
+
+[profile.dev.package.p3-poseidon2]
+opt-level = 3
+
+[profile.dev.package.p3-poseidon2-air]
+opt-level = 3
+
+[profile.dev.package.p3-security]
+opt-level = 3
+
+[profile.dev.package.p3-symmetric]
+opt-level = 3
+
+[profile.dev.package.p3-uni-stark]
+opt-level = 3
+
+[profile.dev.package.p3-util]
+opt-level = 3
+
+[profile.dev.package.grid-proof-stark]
+opt-level = 3

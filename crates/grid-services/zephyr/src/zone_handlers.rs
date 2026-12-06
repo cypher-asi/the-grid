@@ -446,40 +446,13 @@ impl ZoneTaskState {
         }
     }
 
-    /// Verify spend proofs and nullifier freshness for all transactions in a
-    /// proposal.  Returns `false` (reject) if any check fails.
+    /// Check nullifier freshness for all transactions in a proposal.
+    /// Returns `false` (reject) if any check fails.
+    ///
+    /// Spend proofs are not checked yet: the Groth16 placeholder was removed
+    /// in PQ Phase 5 (p5-shape-a) and the STARK spend proof replaces it in
+    /// p5-zephyr-spend.
     fn verify_proposal_transactions(&self, proposal: &Block) -> bool {
-        if let Some(ref verifier) = self.proof_verifier {
-            for (i, tx) in proposal.transactions.iter().enumerate() {
-                let signals: Result<Vec<ark_bn254::Fr>, _> = tx
-                    .public_signals
-                    .iter()
-                    .map(|b| {
-                        use ark_serialize::CanonicalDeserialize;
-                        ark_bn254::Fr::deserialize_compressed(&b[..]).map_err(|_| ())
-                    })
-                    .collect();
-                let Ok(signals) = signals else {
-                    warn!(
-                        zone_id = self.zone_id,
-                        block_hash = %hex::encode(&proposal.block_hash[..8]),
-                        tx_index = i,
-                        "rejecting proposal: invalid public signal encoding"
-                    );
-                    return false;
-                };
-                if verifier.verify(&tx.proof, &signals).is_err() {
-                    warn!(
-                        zone_id = self.zone_id,
-                        block_hash = %hex::encode(&proposal.block_hash[..8]),
-                        tx_index = i,
-                        "rejecting proposal: spend proof verification failed"
-                    );
-                    return false;
-                }
-            }
-        }
-
         let mut stale_count = 0usize;
         for (i, tx) in proposal.transactions.iter().enumerate() {
             if self.nullifier_set.contains(&tx.nullifier) {

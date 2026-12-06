@@ -29,10 +29,8 @@ ignore = [
     { id = "RUSTSEC-2026-0105", reason = "core2 unmaintained, via multihash/libp2p-core; libp2p removed in PQ Phase 4" },
     { crate = "core2@0.4.0", reason = "all versions yanked; via multihash/libp2p-core, removed in PQ Phase 4" },
 
-    # PQ Phase 5: hash-based proofs replace Groth16 and arkworks.
-    { id = "RUSTSEC-2024-0388", reason = "derivative unmaintained (proc macro), via arkworks; removed in PQ Phase 5" },
-    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained (proc macro), via arkworks; removed in PQ Phase 5" },
-    { id = "RUSTSEC-2025-0055", reason = "tracing-subscriber 0.2 via ark-relations; removed with arkworks in PQ Phase 5" },
+    # arkworks left in PQ Phase 5; paste is still pulled in by libp2p.
+    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained (proc macro), via netlink-packet-utils/libp2p; removed in PQ Phase 4" },
 
     # Outside the migration, with no fixed release in range. Reviewed in p6-cleanup.
     { id = "RUSTSEC-2026-0441", reason = "pin-utils unmaintained, via hyper/axum; no replacement released" },

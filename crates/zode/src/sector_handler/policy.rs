@@ -12,12 +12,12 @@
 
 use grid_core::ChannelMode;
 use grid_core::{
-    Cid, ErrorCode, GossipSectorAppend, ProgramId, SectorAppendRequest, SectorBatchAppendEntry,
-    SectorId, ShapeProof, WriterSignature,
+    ErrorCode, GossipSectorAppend, ProgramId, ProofSystem, SectorAppendRequest,
+    SectorBatchAppendEntry, SectorId, ShapeProof, WriterSignature,
 };
 use grid_programs_zid::{sector_id_for_owner, ZidMessage};
+use grid_proof::{ProofError, ShapeStatement};
 use grid_storage::SectorStore;
-use subtle::ConstantTimeEq;
 use zid::Fingerprint;
 
 use super::{RequestOrigin, SectorRequestHandler};
@@ -146,48 +146,52 @@ impl<S: SectorStore> SectorRequestHandler<S> {
         })
     }
 
-    /// Encrypted entries carry the shape proof the program requires.
+    /// Encrypted entries carry the shape proof the program requires, and no
+    /// proof when it requires none: a proof the zode does not check is
+    /// never stored.
     fn check_encrypted_entry(
         &self,
         candidate: &AppendCandidate<'_>,
         rules: &ProgramRules,
     ) -> Result<(), GossipRejectReason> {
         match rules.proof_system {
-            None | Some(grid_core::ProofSystem::None) => Ok(()),
-            Some(_) => self.verify_shape_proof(candidate),
+            None | Some(ProofSystem::None) => match candidate.shape_proof {
+                Some(_) => Err(GossipRejectReason::ProofNotAllowed),
+                None => Ok(()),
+            },
+            Some(required) => self.verify_shape_proof(candidate, required),
         }
     }
 
+    /// Verify the proof with the verifier of the system the *program*
+    /// requires; the statement comes from the append, not the proof.
     fn verify_shape_proof(
         &self,
         candidate: &AppendCandidate<'_>,
+        required: ProofSystem,
     ) -> Result<(), GossipRejectReason> {
         let proof = candidate
             .shape_proof
             .ok_or(GossipRejectReason::ProofMissing)?;
-        let actual = grid_crypto::poseidon_ciphertext_hash(candidate.entry)
-            .map_err(|_| GossipRejectReason::CiphertextMalformed)?;
-        if !bool::from(actual.as_slice().ct_eq(&proof.ciphertext_hash)) {
-            return Err(GossipRejectReason::CiphertextHashMismatch);
-        }
-        let mut payload_ctx = Vec::with_capacity(68);
-        payload_ctx.extend_from_slice(&proof.ciphertext_hash);
-        payload_ctx.extend_from_slice(&proof.schema_hash);
-        payload_ctx.extend_from_slice(&proof.size_bucket.to_le_bytes());
-        let cid = Cid::from_ciphertext(candidate.entry);
+        let statement = ShapeStatement {
+            program_id: candidate.program_id,
+            sector_id: candidate.sector_id,
+            entry: candidate.entry,
+        };
         self.proof_registry
-            .verify(
-                &proof.proof_system,
-                &cid,
-                candidate.program_id,
-                0,
-                &proof.proof_bytes,
-                Some(&payload_ctx),
-            )
-            .map_err(|e| GossipRejectReason::ProofVerificationFailed {
-                detail: e.to_string(),
-            })?;
-        Ok(())
+            .verify(required, &statement, proof)
+            .map(|_| ())
+            .map_err(proof_reject_reason)
+    }
+}
+
+fn proof_reject_reason(error: ProofError) -> GossipRejectReason {
+    match error {
+        ProofError::CiphertextMalformed { .. } => GossipRejectReason::CiphertextMalformed,
+        ProofError::CiphertextHashMismatch => GossipRejectReason::CiphertextHashMismatch,
+        other => GossipRejectReason::ProofVerificationFailed {
+            detail: other.to_string(),
+        },
     }
 }
 

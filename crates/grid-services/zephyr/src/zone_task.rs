@@ -13,7 +13,6 @@ use crate::config::ZephyrConfig;
 use crate::consensus::pending_certs::PendingCertBuffer;
 use crate::consensus::ZoneConsensus;
 use crate::epoch::EpochManager;
-use crate::proof::SpendProofVerifier;
 use crate::service::ZephyrRuntime;
 use crate::shared_mempool::SharedMempool;
 use crate::storage::NullifierSet;
@@ -41,7 +40,6 @@ pub(crate) struct ZoneTaskState {
     pub runtime: Arc<parking_lot::RwLock<ZephyrRuntime>>,
     pub epoch_mgr: Arc<tokio::sync::Mutex<EpochManager>>,
     pub nullifier_set: NullifierSet,
-    pub proof_verifier: Option<Arc<SpendProofVerifier>>,
 }
 
 impl ZoneTaskState {

@@ -551,7 +551,7 @@ fn render_program_detail(app: &mut ZodeApp, ui: &mut egui::Ui, program_id: &Prog
 
     if let Some(meta) = meta {
         let proof_label = match meta.proof_system {
-            Some(ProofSystem::Groth16) => "Groth16",
+            Some(ProofSystem::Stark) => "STARK",
             Some(ProofSystem::None) | None => "None",
         };
 

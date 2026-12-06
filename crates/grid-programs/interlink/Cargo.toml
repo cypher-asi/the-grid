@@ -2,6 +2,7 @@
 name = "grid-programs-interlink"
 version = "0.2.0"
 edition = "2021"
+rust-version.workspace = true
 description = "Interlink (chat) program descriptor and messages"
 license = "MIT OR Apache-2.0"
 

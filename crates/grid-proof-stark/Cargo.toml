@@ -1,0 +1,34 @@
+[package]
+name = "grid-proof-stark"
+version = "0.1.0"
+edition = "2024"
+rust-version.workspace = true
+description = "Zero-knowledge Plonky3 STARK shape proofs for encrypted GRID entries"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+grid-core = { path = "../grid-core" }
+grid-crypto = { path = "../grid-crypto" }
+grid-proof = { path = "../grid-proof" }
+p3-air = "=0.8.0"
+p3-challenger = "=0.8.0"
+p3-commit = "=0.8.0"
+p3-dft = "=0.8.0"
+p3-field = "=0.8.0"
+p3-fri = "=0.8.0"
+p3-keccak = "=0.8.0"
+p3-koala-bear = "=0.8.0"
+p3-matrix = "=0.8.0"
+p3-merkle-tree = "=0.8.0"
+p3-poseidon2 = "=0.8.0"
+p3-poseidon2-air = "=0.8.0"
+p3-symmetric = "=0.8.0"
+p3-uni-stark = { version = "=0.8.0", features = ["parallel"] }
+p3-maybe-rayon = { version = "=0.8.0", features = ["parallel"] }
+rand = { version = "0.10.1", features = ["chacha"] }
+postcard = { version = "1", features = ["use-std"] }
+hkdf = "0.12"
+sha2 = "0.10"
+subtle = "2.6"
+thiserror = "2"
+zeroize = "1"

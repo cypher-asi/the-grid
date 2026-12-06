@@ -193,7 +193,7 @@ impl ZephyrSpendDescriptor {
         Self {
             name: "zephyr/spend".to_owned(),
             version: 1,
-            proof_system: ProofSystem::Groth16,
+            proof_system: ProofSystem::Stark,
         }
     }
 
