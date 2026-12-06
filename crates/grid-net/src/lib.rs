@@ -1,83 +1,101 @@
 #![forbid(unsafe_code)]
-//! Grid network abstraction over libp2p.
+//! Grid network layer: a thin typed API over the [`z2z`] post-quantum
+//! transport.
 //!
-//! Provides QUIC transport, GossipSub topic subscription, and a
-//! request-response protocol for sector storage exchanges.
+//! z2z carries opaque bytes over ML-KEM-1024 + ML-DSA-87 authenticated
+//! TCP connections (directly or through a relay). This crate adds the Grid
+//! types on top:
 //!
-//! This is the **only** crate in the workspace that depends on libp2p.
+//! - **Sector requests** ([`grid_core::SectorRequest`] /
+//!   [`grid_core::SectorResponse`]) on z2z request/response, application
+//!   protocol [`PROTOCOL_SECTOR`].
+//! - **Direct messages** ([`grid_core::DirectMessage`] /
+//!   [`grid_core::DirectMessageAck`]) on application protocol
+//!   [`PROTOCOL_DIRECT`].
+//! - **Gossip topics** on z2z public channels, with an optional
+//!   [`GossipPolicy`] run before delivery and forwarding.
+//!
+//! Every body is canonical CBOR ([`grid_core::encode_canonical`] /
+//! [`grid_core::decode_canonical`]); a malformed inbound body gets an error
+//! response. Request and response bodies may be up to
+//! [`z2z::MAX_REQRES_BODY`] bytes (about 4 MiB: a batch of about ten proved
+//! entries). Every request and gossip sender is the authenticated ML-DSA
+//! identity of the remote node; there is no anonymous traffic.
+//!
+//! There is no built-in bootstrap or relay address: both come from
+//! [`NetworkConfig`].
 //!
 //! # Usage
 //!
 //! ```rust,no_run
 //! # async fn example() -> Result<(), grid_net::NetworkError> {
-//! let mut svc = grid_net::NetworkService::new(Default::default()).await?;
+//! let listen = vec!["0.0.0.0:3690".parse().expect("socket address")];
+//! let mut svc = grid_net::NetworkService::new(grid_net::NetworkConfig::new(listen)).await?;
 //! svc.subscribe("prog/abc123")?;
-//! loop {
-//!     if let Some(event) = svc.next_event().await {
-//!         // handle event
-//!     }
+//! while let Some(event) = svc.next_event().await {
+//!     // handle event
 //! }
+//! # Ok(())
 //! # }
 //! ```
 
-pub mod addr;
-mod behaviour;
-mod builder;
 mod config;
 mod error;
 mod event;
+mod identity;
+mod inbound;
+mod peers;
+mod reqres;
 mod service;
+mod tasks;
 
-pub use addr::{
-    extract_dial_target, extract_ip, extract_peer_id, has_transport, is_globally_routable,
-    normalize_multiaddr, sanitize_dial_addr,
-};
-pub use config::{DiscoveryConfig, KademliaMode, NetworkConfig, RelayConfig, DEFAULT_RELAY_PEER};
+pub use config::{GossipPolicy, NetworkConfig, DEFAULT_TARGET_PEERS};
 pub use error::NetworkError;
 pub use event::NetworkEvent;
+pub use identity::NodeKey;
+pub use reqres::{OutboundRequestId, ResponseChannel, PROTOCOL_DIRECT, PROTOCOL_SECTOR};
 pub use service::NetworkService;
+pub use z2z::{Addr, Host, MAX_REQRES_BODY};
 
-// Re-export libp2p types that appear in the public API so consumers
-// do not need a direct libp2p dependency.
-pub use libp2p::identity::Keypair;
-pub use libp2p::request_response::{OutboundRequestId, ResponseChannel};
-pub use libp2p::Multiaddr;
+/// A Zode's identity on the network: the fingerprint of its ML-DSA-87 key.
+pub type ZodeId = z2z::NodeId;
 
-/// A Zode's identity on the network (wraps libp2p `PeerId`).
-pub type ZodeId = libp2p::PeerId;
-
-/// The human-readable prefix for Zode addresses.
+/// The human-readable prefix for Zode ids.
 const ZODE_ID_PREFIX: &str = "Zx";
+const SCHEME: &str = "z2z://";
+const RELAY_MARK: &str = "relay/";
 
-/// Format a [`ZodeId`] for display with the canonical `Zx` prefix.
-///
-/// On the wire and in storage the raw `PeerId` bytes are used; this
-/// prefix is **display-only**.
+/// Format a [`ZodeId`] for display: `Zx` followed by 64 lowercase hex
+/// digits. The prefix is display-only; addresses use bare hex.
 pub fn format_zode_id(id: &ZodeId) -> String {
     format!("{ZODE_ID_PREFIX}{id}")
 }
 
-/// Parse a `Zx`-prefixed Zode address back into a [`ZodeId`].
-///
-/// Accepts both `Zx`-prefixed and bare `PeerId` strings for
-/// backwards-compatibility.
-pub fn parse_zode_id(s: &str) -> Result<ZodeId, libp2p::identity::ParseError> {
+/// Parse a Zode id, with or without the `Zx` prefix.
+pub fn parse_zode_id(s: &str) -> Result<ZodeId, NetworkError> {
     let raw = s.strip_prefix(ZODE_ID_PREFIX).unwrap_or(s);
     raw.parse()
+        .map_err(|e: z2z::Error| NetworkError::InvalidZodeId(e.to_string()))
 }
 
-/// Strip the display-only `Zx` prefix from the `/p2p/<peer_id>` component of a
-/// multiaddr string so libp2p can parse the raw `PeerId`.
-///
-/// Returns the input unchanged when no `Zx` prefix is present.
-pub fn strip_zx_multiaddr(addr: &str) -> std::borrow::Cow<'_, str> {
-    if let Some(idx) = addr.find("/p2p/Zx") {
-        let prefix_start = idx + "/p2p/".len();
-        let mut out = String::with_capacity(addr.len() - 2);
-        out.push_str(&addr[..prefix_start]);
-        out.push_str(&addr[prefix_start + 2..]);
-        std::borrow::Cow::Owned(out)
-    } else {
-        std::borrow::Cow::Borrowed(addr)
-    }
+/// Parse a `z2z://` address. Node ids inside it may carry the display-only
+/// `Zx` prefix: `z2z://Zx<id>@host:port` and
+/// `z2z://Zx<target>@relay/Zx<relay>@host:port` are accepted.
+pub fn parse_addr(s: &str) -> Result<Addr, NetworkError> {
+    let s = s.trim();
+    let normalized = match s.strip_prefix(SCHEME) {
+        Some(rest) => {
+            let rest = rest.strip_prefix(ZODE_ID_PREFIX).unwrap_or(rest);
+            let rest = rest.replacen(
+                &format!("@{RELAY_MARK}{ZODE_ID_PREFIX}"),
+                &format!("@{RELAY_MARK}"),
+                1,
+            );
+            format!("{SCHEME}{rest}")
+        }
+        None => s.to_owned(),
+    };
+    normalized
+        .parse()
+        .map_err(|e: z2z::Error| NetworkError::InvalidAddr(e.to_string()))
 }
