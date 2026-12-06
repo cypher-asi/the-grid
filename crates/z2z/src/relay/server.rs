@@ -6,9 +6,9 @@
 //! time cap; reaching either closes the circuit on both legs.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(test)]
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -156,7 +156,10 @@ impl ServerState {
     #[cfg(test)]
     pub(crate) fn reservation_count(&self) -> usize {
         let now = Instant::now();
-        lock(&self.reservations).values().filter(|(_, u)| *u > now).count()
+        lock(&self.reservations)
+            .values()
+            .filter(|(_, u)| *u > now)
+            .count()
     }
 
     async fn connect(
@@ -260,7 +263,11 @@ impl ServerState {
             return Ok(());
         };
         let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        let total = leg.circuit.bytes.fetch_add(len, Ordering::SeqCst).saturating_add(len);
+        let total = leg
+            .circuit
+            .bytes
+            .fetch_add(len, Ordering::SeqCst)
+            .saturating_add(len);
         if total > self.cfg.circuit_max_bytes || Instant::now() >= leg.circuit.deadline {
             self.close(key);
             return Ok(());

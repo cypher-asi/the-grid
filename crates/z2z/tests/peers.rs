@@ -33,7 +33,9 @@ async fn wait_connected(n: &Node, want: NodeId) {
             }
         }
     };
-    tokio::time::timeout(GUARD, fut).await.expect("PeerConnected");
+    tokio::time::timeout(GUARD, fut)
+        .await
+        .expect("PeerConnected");
 }
 
 async fn wait_known(n: &Node, want: NodeId) {
@@ -42,7 +44,9 @@ async fn wait_known(n: &Node, want: NodeId) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
-    tokio::time::timeout(GUARD, fut).await.expect("record learned");
+    tokio::time::timeout(GUARD, fut)
+        .await
+        .expect("record learned");
 }
 
 #[tokio::test]

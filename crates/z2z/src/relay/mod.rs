@@ -174,7 +174,9 @@ impl<'a> Msg<'a> {
                     ttl_secs: u32::from_be_bytes([b[0], b[1], b[2], b[3]]),
                 }
             }
-            0x03 => Msg::ReserveErr { code: r.take(1)?[0] },
+            0x03 => Msg::ReserveErr {
+                code: r.take(1)?[0],
+            },
             0x04 => Msg::Connect {
                 circuit: r.u64()?,
                 target: r.node()?,

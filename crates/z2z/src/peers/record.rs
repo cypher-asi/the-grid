@@ -57,7 +57,9 @@ impl PeerRecord {
         msg.extend_from_slice(&unsigned);
         let signature = signer.sign(&msg)?;
         if signature.len() != SIGNATURE_LEN {
-            return Err(Error::Signing("signer returned a bad signature length".into()));
+            return Err(Error::Signing(
+                "signer returned a bad signature length".into(),
+            ));
         }
         Ok(Self {
             node_id,
@@ -141,7 +143,9 @@ impl PeerRecord {
             return Err(Error::Protocol("trailing bytes after peer record"));
         }
         if NodeId::from_verifying_key(&key) != node_id {
-            return Err(Error::Protocol("peer record node id does not match its key"));
+            return Err(Error::Protocol(
+                "peer record node id does not match its key",
+            ));
         }
         let mut msg = RECORD_DOMAIN.to_vec();
         msg.extend_from_slice(&bytes[..signed_len]);

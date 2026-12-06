@@ -87,7 +87,11 @@ impl ClientState {
 }
 
 /// Handle a relay → client message.
-pub(crate) async fn handle(shared: &Arc<Shared>, conn: &ConnHandle, msg: Msg<'_>) -> Result<(), Error> {
+pub(crate) async fn handle(
+    shared: &Arc<Shared>,
+    conn: &ConnHandle,
+    msg: Msg<'_>,
+) -> Result<(), Error> {
     let client = &shared.relay.client;
     match msg {
         Msg::ReserveOk { ttl_secs } => reply_reserve(client, conn.id, Ok(ttl_secs)),
@@ -133,7 +137,11 @@ struct PendingGuard(Arc<Shared>);
 
 impl Drop for PendingGuard {
     fn drop(&mut self) {
-        self.0.relay.client.pending_inbound.fetch_sub(1, Ordering::SeqCst);
+        self.0
+            .relay
+            .client
+            .pending_inbound
+            .fetch_sub(1, Ordering::SeqCst);
     }
 }
 

@@ -24,7 +24,11 @@ fn direct(node: NodeId, ip: IpAddr, port: u16) -> Addr {
 
 fn record(seed: u8, seq: u64) -> PeerRecord {
     let s = signer(seed);
-    let addr = direct(s.node_id(), IpAddr::V4(Ipv4Addr::new(203, 0, 113, seed)), 4000);
+    let addr = direct(
+        s.node_id(),
+        IpAddr::V4(Ipv4Addr::new(203, 0, 113, seed)),
+        4000,
+    );
     PeerRecord::sign(&s, vec![addr], seq).unwrap()
 }
 
@@ -55,7 +59,18 @@ fn every_tampered_region_is_rejected() {
     let enc = record(1, 5).encode();
     // version, node id, key, seq, count, addr length, addr, signature.
     let addr_start = 1 + 32 + 2592 + 8 + 1;
-    for pos in [0, 1, 40, 2000, 1 + 32 + 2592 + 3, 1 + 32 + 2592 + 8, addr_start + 1, addr_start + 10, enc.len() - 1, enc.len() - 2000] {
+    for pos in [
+        0,
+        1,
+        40,
+        2000,
+        1 + 32 + 2592 + 3,
+        1 + 32 + 2592 + 8,
+        addr_start + 1,
+        addr_start + 10,
+        enc.len() - 1,
+        enc.len() - 2000,
+    ] {
         let mut t = enc.clone();
         t[pos] ^= 0x01;
         assert!(PeerRecord::decode(&t).is_err(), "byte {pos}");
@@ -219,7 +234,18 @@ fn address_filter_table() {
         port: 1,
     };
     assert!(!is_dialable(&relayed_private, false));
-    let list = [v4(8, 8, 8, 8), v4(127, 0, 0, 1), v4(8, 8, 8, 8), v4(1, 1, 1, 1)];
-    assert_eq!(filter_addrs(&list, false, 8), vec![v4(8, 8, 8, 8), v4(1, 1, 1, 1)]);
-    assert_eq!(filter_addrs(&list, true, 2), vec![v4(8, 8, 8, 8), v4(127, 0, 0, 1)]);
+    let list = [
+        v4(8, 8, 8, 8),
+        v4(127, 0, 0, 1),
+        v4(8, 8, 8, 8),
+        v4(1, 1, 1, 1),
+    ];
+    assert_eq!(
+        filter_addrs(&list, false, 8),
+        vec![v4(8, 8, 8, 8), v4(1, 1, 1, 1)]
+    );
+    assert_eq!(
+        filter_addrs(&list, true, 2),
+        vec![v4(8, 8, 8, 8), v4(127, 0, 0, 1)]
+    );
 }

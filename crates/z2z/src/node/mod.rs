@@ -17,10 +17,10 @@ use crate::conn::ConnHandle;
 use crate::error::Error;
 use crate::identity::{NodeId, Signer};
 use crate::limits::{lock, BanKey, BanTable};
-use crate::reqres::Responder;
 use crate::peers::record::PeerRecord;
 use crate::peers::store::{Inserted, PeerStore};
 use crate::relay::RelayState;
+use crate::reqres::Responder;
 use crate::tcp::{dial_with, Connection, Listener};
 
 pub use config::{ChannelConfig, NodeConfig, PeersConfig, MAX_BOOTSTRAP, MAX_LISTEN_ADDRS};
@@ -80,7 +80,9 @@ pub(crate) struct Shared {
     pub(crate) signer: Arc<dyn Signer>,
     pub(crate) channels: ChannelState,
     events: mpsc::Sender<Event>,
-    /// Lock order: `channels.subs`, then `peers`, then `bans`.
+    /// Lock order: `channels.subs`, then `peers`, then `bans`. `store` may
+    /// be held while taking `peers` or `bans`, never the reverse; `own` is
+    /// never held with another lock.
     peers: Mutex<std::collections::HashMap<NodeId, ConnHandle>>,
     bans: Mutex<BanTable>,
     /// Known peer records and dial backoff.
@@ -360,7 +362,11 @@ pub(crate) async fn dial_direct(shared: &Arc<Shared>, addr: &Addr) -> Result<Nod
 }
 
 /// Admit an authenticated connection (used by the relay client).
-pub(crate) fn admit_conn(shared: &Arc<Shared>, conn: Connection, outbound: bool) -> Result<(), Error> {
+pub(crate) fn admit_conn(
+    shared: &Arc<Shared>,
+    conn: Connection,
+    outbound: bool,
+) -> Result<(), Error> {
     peers::admit(shared, conn, outbound)
 }
 
