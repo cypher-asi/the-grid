@@ -1,4 +1,4 @@
-//! Encrypted profile vault (format v2).
+//! Encrypted profile vault (format v3).
 //!
 //! The vault stores the 256-bit root key ([`zid::NeuralKey`]) directly,
 //! encrypted with XChaCha20-Poly1305 under an Argon2id-derived key. A
@@ -7,9 +7,10 @@
 //! never stored: they are produced on demand for export ([`shares`]) and
 //! consumed for recovery only.
 //!
-//! Older vault files (v1: CBOR map of salt/nonce/ciphertext, holding all
-//! shares) are rejected with an error telling the user to recover from
-//! their shares.
+//! Older vault files are rejected with an error telling the user to recover
+//! from their shares: v1 (CBOR map of salt/nonce/ciphertext, holding all
+//! shares) and v2 (same header, but holding a pre-quantum libp2p network
+//! keypair instead of the ML-DSA-87 node key seed).
 
 mod file;
 mod format;
@@ -38,8 +39,17 @@ pub(crate) struct VaultPlaintext {
     pub machine_id: [u8; 16],
     pub epoch: u64,
     pub capabilities: u32,
-    /// libp2p keypair in protobuf encoding.
-    pub libp2p_keypair: Vec<u8>,
+    /// 32-byte seed of the node's ML-DSA-87 network key
+    /// ([`grid_net::NodeKey::from_seed`]). All zeros means "not set yet";
+    /// unlock then generates one and seals it back.
+    pub node_key_seed: [u8; 32],
+}
+
+impl VaultPlaintext {
+    /// The node key seed, or `None` if it was never set (all zeros).
+    pub(crate) fn node_key_seed(&self) -> Option<&[u8; 32]> {
+        (self.node_key_seed != [0u8; 32]).then_some(&self.node_key_seed)
+    }
 }
 
 impl std::fmt::Debug for VaultPlaintext {
@@ -50,7 +60,7 @@ impl std::fmt::Debug for VaultPlaintext {
             .field("machine_id", &hex::encode(self.machine_id))
             .field("epoch", &self.epoch)
             .field("capabilities", &self.capabilities)
-            .field("libp2p_keypair", &"[REDACTED]")
+            .field("node_key_seed", &"[REDACTED]")
             .finish()
     }
 }
@@ -102,7 +112,7 @@ const RECOVER_HINT: &str = "recover your identity from your Shamir shares";
 
 #[derive(Debug)]
 pub(crate) enum VaultError {
-    /// Not a v2 vault (e.g. a v1 file from an older release).
+    /// Not a ZVLT vault (e.g. a v1 file from an older release).
     UnsupportedFormat,
     UnsupportedVersion(u8),
     UnsupportedKdf(u8),
@@ -124,6 +134,11 @@ impl std::fmt::Display for VaultError {
                 f,
                 "unsupported vault format (created by an older version?); \
                  delete this profile and {RECOVER_HINT}"
+            ),
+            VaultError::UnsupportedVersion(v) if *v < format::FORMAT_VERSION => write!(
+                f,
+                "unsupported vault version {v} (created by an older version, before the \
+                 post-quantum network key); delete this profile and {RECOVER_HINT}"
             ),
             VaultError::UnsupportedVersion(v) => write!(
                 f,

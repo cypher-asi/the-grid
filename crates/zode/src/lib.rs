@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 //! Zode — ties together storage, network, and programs.
 //!
-//! The Zode is the storage node: it runs libp2p + QUIC via `grid-net`,
-//! subscribes to program topics via GossipSub, persists sectors
-//! in RocksDB via `grid-storage`, and enforces local storage policy.
+//! The Zode is the storage node: it runs the post-quantum z2z transport via
+//! `grid-net`, subscribes to program topics (z2z public channels), persists
+//! sectors in RocksDB via `grid-storage`, and enforces local storage policy.
 //!
 //! # Usage
 //!
@@ -22,10 +22,16 @@
 
 mod config;
 mod error;
+mod event_loop;
 mod gossip;
+mod gossip_policy;
+mod local_writer;
 mod metrics;
+mod offload;
+mod peers;
 mod rpc_token;
 mod sector_handler;
+mod startup;
 mod types;
 mod zode;
 

@@ -100,6 +100,14 @@ impl<S: SectorStore> SectorRequestHandler<S> {
         }
     }
 
+    /// The write policy of `program_id` (the default rules when it has
+    /// none).
+    pub(crate) fn write_policy(&self, program_id: &ProgramId) -> crate::config::WritePolicy {
+        self.program_rules
+            .get(program_id)
+            .map_or(ProgramRules::default().write_policy, |r| r.write_policy)
+    }
+
     /// Dispatch a sector request to the appropriate handler.
     pub(crate) fn handle_sector_request(
         &self,

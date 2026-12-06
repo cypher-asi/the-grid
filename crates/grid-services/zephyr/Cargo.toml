@@ -12,12 +12,11 @@ grid-crypto = { path = "../../grid-crypto" }
 grid-service = { path = "../../grid-service" }
 grid-programs-zephyr = { path = "../../grid-programs/zephyr" }
 grid-proof-stark = { path = "../../grid-proof-stark" }
-ed25519-dalek = { version = "2", features = ["alloc"] }
+z2z = { path = "../../z2z" }
 dashmap = "6"
 async-trait = "0.1"
 axum = "0.8"
 hex = "0.4"
-indexmap = "2"
 parking_lot = "0.12"
 rand = "0.8"
 rand_chacha = "0.3"

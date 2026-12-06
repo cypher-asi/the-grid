@@ -412,8 +412,8 @@ impl ZoneTaskState {
             (filtered, dropped)
         };
         let tx_count = spends.len();
-        let identity = &self.identity;
-        let Some(action) = eng.propose(spends, |data| identity.sign(data)) else {
+        let identity = self.identity.as_ref();
+        let Some(action) = eng.propose(spends, identity) else {
             return;
         };
         let ConsensusAction::BroadcastProposal(ref block) = action else {
@@ -452,8 +452,8 @@ impl ZoneTaskState {
             &self.block_nullifiers,
         );
         if !is_rebroadcast {
-            let identity2 = &self.identity;
-            if let Some(vote_action) = eng.vote_on_proposal(block, |data| identity2.sign(data)) {
+            let identity2 = self.identity.as_ref();
+            if let Some(vote_action) = eng.vote_on_proposal(block, identity2) {
                 self.publish_and_self_certify(vote_action);
             }
         }

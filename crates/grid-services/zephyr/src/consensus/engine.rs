@@ -5,9 +5,10 @@ use tracing::{debug, info, warn};
 
 use super::block::{build_block, BlockParams};
 use super::leader::leader_for_round;
+use super::verify;
 use super::vote::CertificateBuilder;
 use crate::config::ZephyrConfig;
-use crate::crypto::verify_ed25519;
+use crate::crypto::ConsensusSigner;
 
 /// Per-zone consensus state machine.
 ///
@@ -173,11 +174,12 @@ impl ZoneConsensus {
     /// caches it.  Re-broadcasts the cached block up to
     /// `MAX_PROPOSAL_REBROADCASTS` times, then returns `None` to avoid
     /// flooding GossipSub.  The caller should only drain the mempool when
-    /// `has_pending_proposal()` is false.
+    /// `has_pending_proposal()` is false. If signing fails the block is not
+    /// proposed.
     pub fn propose(
         &mut self,
         spends: Vec<SpendTransaction>,
-        sign_fn: impl FnOnce(&[u8]) -> Vec<u8>,
+        signer: &(impl ConsensusSigner + ?Sized),
     ) -> Option<ConsensusAction> {
         if !self.is_leader() {
             return None;
@@ -221,7 +223,14 @@ impl ZoneConsensus {
             proposer_id: self.my_validator_id,
         };
 
-        let block = build_block(params, block_spends, sign_fn);
+        let block = match build_block(params, block_spends, signer) {
+            Ok(block) => block,
+            Err(e) => {
+                let (zone_id, node_id) = (self.zone_id, self.node_id);
+                warn!(zone_id, node_id, error = %e, "not proposing: signing failed");
+                return None;
+            }
+        };
         self.pending_proposal = Some(block.clone());
         self.ticks_since_last_broadcast = 0;
 
@@ -299,28 +308,17 @@ impl ZoneConsensus {
             );
             return Err("fork recovery: backward jump");
         }
-        let proposer_info = match self
-            .committee
-            .iter()
-            .find(|v| v.validator_id == proposal.header.proposer_id)
-        {
-            Some(info) => info,
-            None => {
-                warn!(
-                    zone_id = self.zone_id,
-                    node_id = self.node_id,
-                    round = self.round,
-                    proposer = %hex::encode(&proposal.header.proposer_id[..8]),
-                    "rejecting proposal: proposer not in committee"
-                );
-                return Err("proposer not in committee");
-            }
-        };
-        if !verify_ed25519(
-            &proposer_info.pubkey,
-            &proposal.block_hash,
-            &proposal.proposer_sig,
-        ) {
+        if !verify::in_committee(&self.committee, &proposal.header.proposer_id) {
+            warn!(
+                zone_id = self.zone_id,
+                node_id = self.node_id,
+                round = self.round,
+                proposer = %hex::encode(&proposal.header.proposer_id[..8]),
+                "rejecting proposal: proposer not in committee"
+            );
+            return Err("proposer not in committee");
+        }
+        if !verify::proposal_signature_valid(proposal) {
             warn!(
                 zone_id = self.zone_id,
                 node_id = self.node_id,
@@ -339,12 +337,22 @@ impl ZoneConsensus {
     /// 1. Verifying all spend proofs in the proposal
     /// 2. Checking nullifiers against the NullifierSet
     /// 3. Passing only valid proposals to this method
+    ///
+    /// If signing fails the node does not vote and its state is unchanged.
     pub fn vote_on_proposal(
         &mut self,
         proposal: &Block,
-        sign_fn: impl FnOnce(&[u8]) -> Vec<u8>,
+        signer: &(impl ConsensusSigner + ?Sized),
     ) -> Option<ConsensusAction> {
         self.validate_proposal(proposal).ok()?;
+        let (zone_id, epoch, hash) = (self.zone_id, self.epoch, proposal.block_hash);
+        let vote = match verify::make_vote(zone_id, epoch, hash, self.my_validator_id, signer) {
+            Ok(vote) => vote,
+            Err(e) => {
+                warn!(zone_id, node_id = self.node_id, error = %e, "not voting: signing failed");
+                return None;
+            }
+        };
 
         if proposal.header.parent_hash != self.parent_hash && self.force_adopt_next_cert {
             warn!(
@@ -368,15 +376,6 @@ impl ZoneConsensus {
         self.voted_block_hash = Some(proposal.block_hash);
         self.cert_builder.retain_block(proposal.block_hash);
 
-        let signature = sign_fn(&proposal.block_hash);
-        let vote = BlockVote {
-            zone_id: self.zone_id,
-            epoch: self.epoch,
-            block_hash: proposal.block_hash,
-            voter_id: self.my_validator_id,
-            signature,
-        };
-
         info!(
             zone_id = self.zone_id,
             node_id = self.node_id,
@@ -392,25 +391,18 @@ impl ZoneConsensus {
 
     /// Process an incoming vote. Returns a certificate action if quorum is reached.
     pub fn receive_vote(&mut self, vote: BlockVote) -> Option<ConsensusAction> {
-        let voter_info = match self
-            .committee
-            .iter()
-            .find(|v| v.validator_id == vote.voter_id)
-        {
-            Some(info) => info,
-            None => {
-                warn!(
-                    zone_id = self.zone_id,
-                    node_id = self.node_id,
-                    round = self.round,
-                    voter = %hex::encode(&vote.voter_id[..8]),
-                    block_hash = %hex::encode(&vote.block_hash[..8]),
-                    "dropping vote: voter not in committee"
-                );
-                return None;
-            }
-        };
-        if !verify_ed25519(&voter_info.pubkey, &vote.block_hash, &vote.signature) {
+        if !verify::in_committee(&self.committee, &vote.voter_id) {
+            warn!(
+                zone_id = self.zone_id,
+                node_id = self.node_id,
+                round = self.round,
+                voter = %hex::encode(&vote.voter_id[..8]),
+                block_hash = %hex::encode(&vote.block_hash[..8]),
+                "dropping vote: voter not in committee"
+            );
+            return None;
+        }
+        if !verify::vote_signature_valid(&vote) {
             warn!(
                 zone_id = self.zone_id,
                 node_id = self.node_id,
@@ -543,18 +535,11 @@ impl ZoneConsensus {
             return false;
         }
 
-        let valid_sigs = cert
-            .signatures
-            .iter()
-            .filter(|cs| {
-                self.committee
-                    .iter()
-                    .find(|v| v.validator_id == cs.validator_id)
-                    .map_or(false, |vi| {
-                        verify_ed25519(&vi.pubkey, &cert.block_hash, &cs.signature)
-                    })
-            })
-            .count();
+        let valid_sigs = verify::count_valid_cert_signatures(
+            &self.committee,
+            cert,
+            self.config.quorum_threshold,
+        );
         if valid_sigs < self.config.quorum_threshold {
             warn!(
                 zone_id = self.zone_id,

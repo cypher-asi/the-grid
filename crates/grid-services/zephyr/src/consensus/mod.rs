@@ -7,6 +7,7 @@ pub mod leader;
 #[path = "multi_node_tests.rs"]
 mod multi_node_tests;
 pub mod pending_certs;
+mod verify;
 pub mod vote;
 
 pub use block::{build_block, BlockParams};

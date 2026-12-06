@@ -2,7 +2,7 @@
 name = "grid-relayd"
 version = "0.1.0"
 edition = "2021"
-description = "Standalone relay service for The Grid"
+description = "Standalone z2z relay service for The Grid"
 license = "MIT OR Apache-2.0"
 
 [[bin]]
@@ -12,22 +12,13 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-futures = "0.3"
-libp2p = { version = "0.56", features = [
-    "macros",
-    "tokio",
-    "quic",
-    "tcp",
-    "relay",
-    "noise",
-    "yamux",
-    "identify",
-    "kad",
-    "ping",
-] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+# OS randomness for new relay key seeds (same version as z2z).
+getrandom = "0.4"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+z2z = { path = "../z2z", features = ["relay-server"] }
+zeroize = "1"
 
 [dev-dependencies]
 tempfile = "3"

@@ -14,6 +14,9 @@ fi
 : "${EC2_SSH_USER:=ubuntu}"
 : "${RELAY_NAME:=grid-relayd}"
 : "${RELAY_PORT:=3691}"
+: "${RELAY_LISTEN_IP:=0.0.0.0}"
+: "${RELAY_PUBLIC_HOST:=}"
+: "${RELAY_KEY_FILE:=/var/lib/grid-relayd/keypair}"
 : "${RELAY_LOG:=info}"
 : "${RELAY_MAX_RESERVATIONS:=256}"
 : "${RELAY_MAX_CIRCUITS:=512}"
@@ -193,4 +196,23 @@ ensure_keypair() {
 
 repo_root() {
   git -C "${SCRIPT_DIR}" rev-parse --show-toplevel
+}
+
+# The socket address grid-relayd listens on (GRID_RELAY_LISTEN).
+relay_listen_addr() {
+  if [[ "${RELAY_LISTEN_IP}" == *:* ]]; then
+    echo "[${RELAY_LISTEN_IP}]:${RELAY_PORT}"
+  else
+    echo "${RELAY_LISTEN_IP}:${RELAY_PORT}"
+  fi
+}
+
+# The public host zodes dial (GRID_RELAY_PUBLIC_HOST): RELAY_PUBLIC_HOST,
+# else the instance's public IP from .state.
+relay_public_host() {
+  if [[ -n "${RELAY_PUBLIC_HOST:-}" ]]; then
+    echo "${RELAY_PUBLIC_HOST}"
+  else
+    echo "${EC2_PUBLIC_IP:?Missing EC2_PUBLIC_IP in .state. Run 03-launch-instance.sh first.}"
+  fi
 }

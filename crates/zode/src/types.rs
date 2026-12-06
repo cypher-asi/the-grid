@@ -3,11 +3,10 @@ use std::fmt;
 
 use crate::metrics::MetricsSnapshot;
 
-/// Produce a short display form of a Zode ID showing the last 6
-/// characters of the unique portion (after the common `Zx12D3KooW`
-/// multicodec prefix shared by all libp2p PeerIds).
+/// Produce a short display form of a Zode ID (`Zx` + 64 hex digits)
+/// showing the last 6 hex digits.
 fn short_zode_id(id: &str) -> String {
-    const PREFIX: &str = "Zx12D3KooW";
+    const PREFIX: &str = "Zx";
     if let Some(unique) = id.strip_prefix(PREFIX) {
         let n = 6.min(unique.len());
         format!("Zx..{}", &unique[unique.len() - n..])
@@ -27,8 +26,6 @@ pub enum LogEvent {
     PeerConnected(String),
     /// A peer disconnected.
     PeerDisconnected(String),
-    /// A new peer was discovered via DHT.
-    PeerDiscovered(String),
     /// A sector append request was processed.
     SectorAppendProcessed {
         program_id: String,
@@ -57,14 +54,13 @@ pub enum LogEvent {
     },
     /// An RPC request was processed.
     RpcRequest { method: String, success: bool },
-    /// Relay circuit listener started.
+    /// A relay reservation succeeded; `circuit_addr` is this node's relayed
+    /// address.
     RelayReady { circuit_addr: String },
-    /// Relay circuit listener failed.
+    /// A relay reservation failed; `circuit_addr` is the relay's address.
     RelayFailed { circuit_addr: String, error: String },
     /// An outgoing dial / connection attempt failed.
     ConnectionFailed { peer: String, error: String },
-    /// Kademlia DHT bootstrap started.
-    KademliaReady,
     /// The Zode is shutting down.
     ShuttingDown,
 }
@@ -75,7 +71,6 @@ impl fmt::Display for LogEvent {
             Self::Started { listen_addr } => write!(f, "[STARTED] listening on {listen_addr}"),
             Self::PeerConnected(peer) => write!(f, "[PEER+] {peer}"),
             Self::PeerDisconnected(peer) => write!(f, "[PEER-] {peer}"),
-            Self::PeerDiscovered(peer) => write!(f, "[DHT] discovered {peer}"),
             Self::SectorAppendProcessed {
                 program_id,
                 sector_id,
@@ -162,7 +157,6 @@ impl fmt::Display for LogEvent {
                     write!(f, "[DIAL ERR] {peer}: {error}")
                 }
             }
-            Self::KademliaReady => write!(f, "[DHT] kademlia bootstrap started"),
             Self::ShuttingDown => write!(f, "[SHUTDOWN] ZODE shutting down"),
         }
     }

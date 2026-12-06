@@ -26,6 +26,8 @@ pub enum ErrorCode {
     /// The append's writer signature is missing or invalid, or the
     /// program's write policy does not allow this writer.
     WriterUnauthorized,
+    /// The node is at its concurrent-request limit; retry later.
+    Busy,
 }
 
 impl fmt::Display for ErrorCode {
@@ -41,6 +43,7 @@ impl fmt::Display for ErrorCode {
             Self::BatchTooLarge => f.write_str("batch too large"),
             Self::ConditionFailed => f.write_str("condition failed"),
             Self::WriterUnauthorized => f.write_str("writer unauthorized"),
+            Self::Busy => f.write_str("busy"),
         }
     }
 }
@@ -100,6 +103,7 @@ impl From<ErrorCode> for GridError {
             ErrorCode::BatchTooLarge => Self::InvalidPayload("batch too large".into()),
             ErrorCode::ConditionFailed => Self::InvalidPayload("condition failed".into()),
             ErrorCode::WriterUnauthorized => Self::WriterUnauthorized,
+            ErrorCode::Busy => Self::Other("busy".into()),
         }
     }
 }

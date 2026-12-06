@@ -1,5 +1,5 @@
-use ed25519_dalek::{Signer, SigningKey};
 use grid_programs_zephyr::ValidatorInfo;
+use z2z::LocalSigner;
 
 use super::engine::ConsensusAction;
 use super::pending_certs::PendingCertBuffer;
@@ -11,7 +11,7 @@ pub struct TestNode {
     pub pending: PendingCertBuffer,
     pub outbox: Vec<ConsensusAction>,
     pub connected: bool,
-    pub signing_key: SigningKey,
+    pub signer: LocalSigner,
 }
 
 pub struct TestNetwork {
@@ -19,36 +19,29 @@ pub struct TestNetwork {
     round_timeout_ticks: u32,
 }
 
-fn make_keys(n: usize) -> Vec<SigningKey> {
+/// ML-DSA-87 test keys from seeds `[i; 32]`.
+pub fn make_signers(n: usize) -> Vec<LocalSigner> {
     (0..n)
-        .map(|i| {
-            let mut seed = [0u8; 32];
-            seed[0] = i as u8;
-            SigningKey::from_bytes(&seed)
+        .map(|i| LocalSigner::from_seed(&[i as u8; 32]))
+        .collect()
+}
+
+/// A committee whose validator ids are the signers' node ids.
+pub fn make_committee(signers: &[LocalSigner]) -> Vec<ValidatorInfo> {
+    signers
+        .iter()
+        .enumerate()
+        .map(|(i, s)| ValidatorInfo {
+            validator_id: *s.node_id().as_bytes(),
+            p2p_endpoint: format!("/ip4/127.0.0.1/tcp/{}", 4000 + i),
         })
         .collect()
 }
 
-fn make_sign_fn(key: &SigningKey) -> impl FnOnce(&[u8]) -> Vec<u8> {
-    let key = key.clone();
-    move |data: &[u8]| key.sign(data).to_bytes().to_vec()
-}
-
 impl TestNetwork {
     pub fn new(n: usize, zone_id: u32) -> Self {
-        let keys = make_keys(n);
-        let committee: Vec<ValidatorInfo> = keys
-            .iter()
-            .enumerate()
-            .map(|(i, sk)| {
-                let pk = sk.verifying_key().to_bytes();
-                ValidatorInfo {
-                    validator_id: pk,
-                    pubkey: pk,
-                    p2p_endpoint: format!("/ip4/127.0.0.1/tcp/{}", 4000 + i),
-                }
-            })
-            .collect();
+        let signers = make_signers(n);
+        let committee = make_committee(&signers);
 
         let config = ZephyrConfig {
             total_zones: 4,
@@ -61,8 +54,9 @@ impl TestNetwork {
 
         let nodes = committee
             .iter()
+            .zip(signers)
             .enumerate()
-            .map(|(i, v)| {
+            .map(|(i, (v, signer))| {
                 let engine = ZoneConsensus::new(
                     zone_id,
                     0,
@@ -77,7 +71,7 @@ impl TestNetwork {
                     pending: PendingCertBuffer::new(64),
                     outbox: Vec::new(),
                     connected: true,
-                    signing_key: keys[i].clone(),
+                    signer,
                 }
             })
             .collect();
@@ -96,7 +90,7 @@ impl TestNetwork {
                 node.engine.timeout_round();
             }
             if node.engine.is_leader() && !node.engine.has_pending_proposal() {
-                if let Some(action) = node.engine.propose(vec![], make_sign_fn(&node.signing_key)) {
+                if let Some(action) = node.engine.propose(vec![], &node.signer) {
                     node.outbox.push(action);
                 }
             }
@@ -124,10 +118,7 @@ impl TestNetwork {
                 if !node.connected {
                     continue;
                 }
-                if let Some(vote) = node
-                    .engine
-                    .vote_on_proposal(proposal, make_sign_fn(&node.signing_key))
-                {
+                if let Some(vote) = node.engine.vote_on_proposal(proposal, &node.signer) {
                     node.outbox.push(vote);
                 }
             }

@@ -29,7 +29,7 @@ fn sample_plaintext() -> VaultPlaintext {
         machine_id: [2u8; 16],
         epoch: 42,
         capabilities: 0xff,
-        libp2p_keypair: vec![3u8; 32],
+        node_key_seed: [3u8; 32],
     }
 }
 
@@ -48,7 +48,7 @@ fn assert_same(a: &VaultPlaintext, b: &VaultPlaintext) {
     assert_eq!(a.machine_id, b.machine_id);
     assert_eq!(a.epoch, b.epoch);
     assert_eq!(a.capabilities, b.capabilities);
-    assert_eq!(a.libp2p_keypair, b.libp2p_keypair);
+    assert_eq!(a.node_key_seed, b.node_key_seed);
 }
 
 #[test]
@@ -91,6 +91,7 @@ fn tampering_each_header_field_fails() {
     let cases: &[(&str, usize, u8)] = &[
         ("magic", 0, b'X'),
         ("version", 4, 1),
+        ("version v2", 4, 2),
         ("kdf id", 5, 2),
         ("m_cost", 9, 32),
         ("t_cost", 13, 2),
@@ -113,6 +114,7 @@ fn tampering_each_header_field_fails() {
         match field {
             "magic" => assert!(matches!(err, Some(VaultError::UnsupportedFormat))),
             "version" => assert!(matches!(err, Some(VaultError::UnsupportedVersion(1)))),
+            "version v2" => assert!(matches!(err, Some(VaultError::UnsupportedVersion(2)))),
             "kdf id" => assert!(matches!(err, Some(VaultError::UnsupportedKdf(2)))),
             _ => assert!(expected_aead, "tampering {field}: {err:?}"),
         }
@@ -217,12 +219,48 @@ fn v1_vault_rejected_with_recovery_hint() {
 }
 
 #[test]
+fn v2_vault_rejected_with_recovery_hint() {
+    // v2 had the same header layout but sealed a libp2p keypair.
+    let mut v2 = sealed();
+    v2[4] = 2;
+    let err = decrypt_vault(&v2, PASSWORD).unwrap_err();
+    assert!(matches!(err, VaultError::UnsupportedVersion(2)));
+    let msg = err.to_string();
+    assert!(msg.contains("older version"), "{msg}");
+    assert!(
+        msg.contains("recover your identity from your Shamir shares"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn unset_node_key_seed_is_none() {
+    let mut pt = sample_plaintext();
+    assert_eq!(pt.node_key_seed(), Some(&[3u8; 32]));
+    pt.node_key_seed = [0u8; 32];
+    assert!(pt.node_key_seed().is_none());
+}
+
+#[test]
+fn node_key_seed_round_trips_to_same_node_id() {
+    let key = keys::generate_node_key().unwrap();
+    let mut pt = sample_plaintext();
+    pt.node_key_seed = *key.seed();
+    let (bytes, _) = encrypt_vault_with_params(&pt, PASSWORD, CHEAP).unwrap();
+    let (opened, _) = open(&bytes, PASSWORD).unwrap();
+    let seed = opened.node_key_seed().unwrap();
+    let rebuilt = keys::node_key_from_seed(seed).unwrap();
+    assert_eq!(rebuilt.node_id(), key.node_id());
+}
+
+#[test]
 fn debug_redacts_secrets() {
     let pt = sample_plaintext();
     let dbg = format!("{pt:?}");
     assert!(dbg.contains("[REDACTED]"));
     assert!(!dbg.contains("90"), "root key byte 0x5a (90) leaked: {dbg}");
     assert!(!dbg.to_lowercase().contains("5a5a"), "{dbg}");
+    assert!(!dbg.contains("0303") && !dbg.contains("[3, 3"), "{dbg}");
     let (_, key) = encrypt_vault_with_params(&pt, PASSWORD, CHEAP).unwrap();
     assert!(format!("{key:?}").contains("[REDACTED]"));
 }
@@ -231,7 +269,7 @@ fn debug_redacts_secrets() {
 fn public_path_writes_default_params() {
     let (bytes, key) = encrypt_vault(&sample_plaintext(), PASSWORD).unwrap();
     assert_eq!(&bytes[..4], &MAGIC);
-    assert_eq!(bytes[4], 2);
+    assert_eq!(bytes[4], 3);
     assert_eq!(bytes[5], 1);
     assert_eq!(bytes[6..10], DEFAULT_M_COST_KIB.to_be_bytes());
     assert_eq!(bytes[10..14], DEFAULT_T_COST.to_be_bytes());

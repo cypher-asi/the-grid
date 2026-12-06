@@ -388,14 +388,20 @@ fn save_profile_to_disk(app: &mut ZodeApp) {
         }
     };
 
-    let libp2p_bytes = app
-        .zode
-        .as_ref()
-        .map(|z| z.keypair_protobuf().to_vec())
-        .unwrap_or_default();
+    // All zeros (no running node) means "not set": unlock generates one.
+    let node_key_seed = zeroize::Zeroizing::new(
+        app.zode
+            .as_ref()
+            .map(|z| *z.node_key().seed())
+            .unwrap_or_default(),
+    );
 
-    let plaintext =
-        vault::keys::build_plaintext(&root_key, app.identity_state.identity_id, mk, libp2p_bytes);
+    let plaintext = vault::keys::build_plaintext(
+        &root_key,
+        app.identity_state.identity_id,
+        mk,
+        &node_key_seed,
+    );
 
     let base = profile::base_dir();
 

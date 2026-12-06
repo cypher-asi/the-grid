@@ -1,136 +1,114 @@
-use std::time::Duration;
+use std::fmt;
+use std::net::SocketAddr;
+use std::sync::Arc;
 
-use libp2p::Multiaddr;
+use crate::{Addr, NodeKey, ZodeId};
+
+/// Decides whether a verified gossip message is accepted:
+/// `(topic, sender, data) -> accept`.
+///
+/// It runs inside the z2z channel policy hook, after the sender signature,
+/// freshness, duplicate and rate checks and before the message is delivered
+/// or forwarded. Returning `false` drops the message (it is neither
+/// delivered nor forwarded) and gives the delivering peer a strike; enough
+/// strikes in a short window disconnect and ban that peer, so the policy
+/// should reject only messages that are invalid, not merely unwanted.
+pub type GossipPolicy = Arc<dyn Fn(&str, &ZodeId, &[u8]) -> bool + Send + Sync>;
+
+/// Default number of connections kept by dialing bootstrap and known peers.
+pub const DEFAULT_TARGET_PEERS: usize = 8;
 
 /// Configuration for the Grid network layer.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct NetworkConfig {
-    /// Address to listen on (e.g. `/ip4/0.0.0.0/udp/3690/quic-v1`).
-    pub listen_addr: Multiaddr,
-
-    /// Bootstrap peers to connect to on startup.
-    pub bootstrap_peers: Vec<Multiaddr>,
-
-    /// Discovery settings (Kademlia DHT, mDNS).
-    pub discovery: DiscoveryConfig,
-
-    /// Relay transport settings.
-    pub relay: RelayConfig,
-
-    /// Pre-existing libp2p keypair. When `Some`, the swarm reuses this
-    /// identity instead of generating a fresh one each launch.
-    pub keypair: Option<libp2p::identity::Keypair>,
-}
-
-/// Discovery configuration for Kademlia DHT and mDNS.
-#[derive(Debug, Clone)]
-pub struct DiscoveryConfig {
-    /// Enable Kademlia DHT for automatic peer discovery.
-    /// Default: `true`.
-    pub enable_kademlia: bool,
-
-    /// Kademlia mode. Zodes should use `Server`; SDK clients should use `Client`.
-    /// Default: `Server`.
-    pub kademlia_mode: KademliaMode,
-
-    /// Interval between random walk queries to discover new peers.
-    /// Default: 30 seconds.
-    pub random_walk_interval: Duration,
-
-    /// Maximum number of concurrent outbound dials triggered by discovery.
-    /// Default: 8.
-    pub max_concurrent_discovery_dials: usize,
-
-    /// How long to suppress re-dialing a peer after a failed connection attempt.
-    /// Prevents hammering unreachable peers with stale NAT-mapped addresses.
-    /// Default: 5 minutes.
-    pub dial_backoff_duration: Duration,
-
-    /// Allow private/loopback addresses for discovery dialing and Kademlia.
-    /// Required for local-network and orchestrator testing where all nodes
-    /// bind to `127.0.0.1` or LAN addresses.
-    /// Default: `false`.
-    pub allow_private_addresses: bool,
-}
-
-/// Kademlia operating mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KademliaMode {
-    /// This Zode responds to DHT queries from other peers (long-lived Zodes).
-    Server,
-    /// This Zode queries the DHT but does not serve routing info (short-lived SDK clients).
-    Client,
-}
-
-/// The well-known relay peer that all nodes connect to by default.
-pub const DEFAULT_RELAY_PEER: &str =
-    "/ip4/3.129.15.45/tcp/3691/p2p/12D3KooWHvyFJm77ZAUR7DzAhRCjyhGgcwNxhQAoCptScBhQCs2b";
-
-/// Relay transport configuration.
-#[derive(Debug, Clone, Default)]
-pub struct RelayConfig {
-    /// Enable relay transport support.
-    pub enabled: bool,
-    /// Relay peers to dial on startup.
-    pub relay_peers: Vec<Multiaddr>,
-}
-
-impl Default for DiscoveryConfig {
-    fn default() -> Self {
-        Self {
-            enable_kademlia: true,
-            kademlia_mode: KademliaMode::Server,
-            random_walk_interval: Duration::from_secs(30),
-            max_concurrent_discovery_dials: 8,
-            dial_backoff_duration: Duration::from_secs(300),
-            allow_private_addresses: false,
-        }
-    }
+    /// TCP socket addresses to listen on (at most 8). Empty: no listener;
+    /// the node is then reachable only through `relays`.
+    pub listen: Vec<SocketAddr>,
+    /// Peers dialed while below `target_peers` (at most 64).
+    pub bootstrap: Vec<Addr>,
+    /// Relays (direct addresses). The service reserves a slot on each and
+    /// advertises the relayed address. There is no default relay.
+    pub relays: Vec<Addr>,
+    /// The node identity. `None` generates a fresh key at start.
+    pub key: Option<NodeKey>,
+    /// Dial loopback, private and link-local addresses learned from peers
+    /// (local networks and tests).
+    pub allow_private_addrs: bool,
+    /// Connections the node keeps by dialing bootstrap and known peers
+    /// (0 disables automatic dialing).
+    pub target_peers: usize,
+    /// Optional gossip acceptance policy.
+    pub gossip_policy: Option<GossipPolicy>,
 }
 
 impl NetworkConfig {
-    pub fn new(listen_addr: Multiaddr) -> Self {
+    /// A configuration listening on `listen`, with no peers and defaults
+    /// for everything else.
+    pub fn new(listen: Vec<SocketAddr>) -> Self {
         Self {
-            listen_addr,
-            bootstrap_peers: Vec::new(),
-            discovery: DiscoveryConfig::default(),
-            relay: RelayConfig::default(),
-            keypair: None,
+            listen,
+            bootstrap: Vec::new(),
+            relays: Vec::new(),
+            key: None,
+            allow_private_addrs: false,
+            target_peers: DEFAULT_TARGET_PEERS,
+            gossip_policy: None,
         }
     }
 
-    pub fn with_bootstrap_peers(mut self, peers: Vec<Multiaddr>) -> Self {
-        self.bootstrap_peers = peers;
+    /// Set the bootstrap peers.
+    pub fn with_bootstrap_peers(mut self, peers: Vec<Addr>) -> Self {
+        self.bootstrap = peers;
         self
     }
 
-    pub fn with_discovery(mut self, discovery: DiscoveryConfig) -> Self {
-        self.discovery = discovery;
+    /// Set the relays to reserve on.
+    pub fn with_relays(mut self, relays: Vec<Addr>) -> Self {
+        self.relays = relays;
         self
     }
 
-    pub fn with_relay(mut self, relay: RelayConfig) -> Self {
-        self.relay = relay;
+    /// Use an existing identity instead of generating one.
+    pub fn with_key(mut self, key: NodeKey) -> Self {
+        self.key = Some(key);
         self
     }
 
-    pub fn with_keypair(mut self, keypair: libp2p::identity::Keypair) -> Self {
-        self.keypair = Some(keypair);
+    /// Allow dialing private and loopback addresses learned from peers.
+    pub fn with_allow_private_addrs(mut self, allow: bool) -> Self {
+        self.allow_private_addrs = allow;
+        self
+    }
+
+    /// Set the number of connections kept by automatic dialing.
+    pub fn with_target_peers(mut self, target: usize) -> Self {
+        self.target_peers = target;
+        self
+    }
+
+    /// Install a gossip acceptance policy.
+    pub fn with_gossip_policy(mut self, policy: GossipPolicy) -> Self {
+        self.gossip_policy = Some(policy);
         self
     }
 }
 
 impl Default for NetworkConfig {
     fn default() -> Self {
-        Self {
-            // INVARIANT: static multiaddr literal is always valid.
-            listen_addr: "/ip4/0.0.0.0/udp/3690/quic-v1"
-                .parse()
-                .expect("well-known constant multiaddr"),
-            bootstrap_peers: Vec::new(),
-            discovery: DiscoveryConfig::default(),
-            relay: RelayConfig::default(),
-            keypair: None,
-        }
+        Self::new(Vec::new())
+    }
+}
+
+impl fmt::Debug for NetworkConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NetworkConfig")
+            .field("listen", &self.listen)
+            .field("bootstrap", &self.bootstrap)
+            .field("relays", &self.relays)
+            .field("key", &self.key)
+            .field("allow_private_addrs", &self.allow_private_addrs)
+            .field("target_peers", &self.target_peers)
+            .field("gossip_policy", &self.gossip_policy.is_some())
+            .finish()
     }
 }

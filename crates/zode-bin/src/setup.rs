@@ -268,27 +268,23 @@ impl ZodeApp {
             }
         };
 
-        // Generate the libp2p keypair up-front and seal it inside the
-        // vault so the Zode's peer id is stable across restarts. Without
-        // this, the vault would carry an empty `libp2p_keypair`, every
-        // boot would synthesise a fresh ed25519 keypair, and any client
-        // with a saved multiaddr (e.g. zos / zero-sdk) would have to be
-        // re-pointed at the new peer id on every restart.
-        let libp2p_keypair = grid_net::Keypair::generate_ed25519();
-        let libp2p_keypair_bytes = match libp2p_keypair.to_protobuf_encoding() {
-            Ok(bytes) => bytes,
+        // Generate the node key up-front and seal its seed inside the vault
+        // so the Zode id is stable across restarts and clients with a saved
+        // z2z address keep reaching this node.
+        let node_key = match vault::keys::generate_node_key() {
+            Ok(key) => key,
             Err(e) => {
-                self.identity_state.error = Some(format!("Failed to encode libp2p keypair: {e}"));
+                self.identity_state.error = Some(format!("Failed to generate node key: {e}"));
                 return;
             }
         };
-        let libp2p_peer_id = grid_net::format_zode_id(&libp2p_keypair.public().to_peer_id());
+        let zode_id = grid_net::format_zode_id(&node_key.node_id());
 
         let plaintext = vault::keys::build_plaintext(
             &root_key,
             self.identity_state.identity_id,
             mk,
-            libp2p_keypair_bytes,
+            node_key.seed(),
         );
         let sealed = vault::encrypt_vault(&plaintext, &self.identity_state.save_password);
         drop(plaintext);
@@ -309,7 +305,7 @@ impl ZodeApp {
             &base,
             profile::CreateProfileParams {
                 name,
-                peer_id: libp2p_peer_id,
+                peer_id: zode_id,
                 did,
                 sealed_vault,
             },
@@ -330,14 +326,10 @@ impl ZodeApp {
                 self.identity_state.error = None;
                 self.identity_state.save_status = None;
 
-                // Boot the Zode with the keypair we just sealed into
-                // the vault, not a fresh random one. Otherwise the first
-                // run after setup would advertise a peer id that does
-                // not match what is persisted, and the next unlock would
-                // load the *vault* keypair -- giving the user the
-                // impression that the Zode's identity rotated between
-                // their first and second launches.
-                self.boot_zode_with_keypair(Some(libp2p_keypair));
+                // Boot the Zode with the node key just sealed into the
+                // vault, not a fresh random one, so the Zode id does not
+                // change between the first and second launches.
+                self.boot_zode_with_key(Some(node_key));
                 self.phase = AppPhase::Revealing;
                 self.reveal_start = None;
             }

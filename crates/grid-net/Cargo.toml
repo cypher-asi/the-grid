@@ -2,30 +2,19 @@
 name = "grid-net"
 version = "0.2.0"
 edition = "2021"
-description = "Grid libp2p network abstraction: QUIC transport, GossipSub topics, request-response protocol"
+description = "Grid network layer: typed sector, direct-message and gossip APIs over the z2z post-quantum transport"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
 grid-core = { path = "../grid-core" }
-libp2p = { version = "0.56", features = [
-    "tokio",
-    "quic",
-    "tcp",
-    "relay",
-    "noise",
-    "yamux",
-    "gossipsub",
-    "request-response",
-    "cbor",
-    "kad",
-    "identify",
-    "ping",
-] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
-serde = { version = "1", features = ["derive"] }
+z2z = { path = "../z2z" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 thiserror = "2"
+serde = "1"
 tracing = "0.1"
-futures = "0.3"
+zeroize = "1"
+getrandom = "0.4"
 
 [dev-dependencies]
+z2z = { path = "../z2z", features = ["relay-server"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

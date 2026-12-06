@@ -8,7 +8,15 @@ AWS_PROFILE=
 
 # Relay settings
 RELAY_NAME=grid-relayd
+# TCP port of the z2z relay. The relay listens on RELAY_LISTEN_IP:RELAY_PORT
+# (a socket address, e.g. 0.0.0.0:3691; use :: for IPv6).
 RELAY_PORT=3691
+RELAY_LISTEN_IP=0.0.0.0
+# Public IP or DNS name zodes dial. Empty: the instance's public IP from .state.
+# Used to build the relay's z2z address, z2z://<node id hex>@<host>:<port>.
+RELAY_PUBLIC_HOST=
+# Relay key file on the host: a 32-byte ML-DSA-87 seed, created on first start.
+RELAY_KEY_FILE=/var/lib/grid-relayd/keypair
 RELAY_LOG=info
 RELAY_MAX_RESERVATIONS=256
 RELAY_MAX_CIRCUITS=512

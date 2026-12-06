@@ -18,7 +18,6 @@ grid-programs-interlink = { path = "../grid-programs/interlink" }
 grid-programs-zephyr = { path = "../grid-programs/zephyr" }
 grid-net = { path = "../grid-net" }
 grid-crypto = { path = "../grid-crypto" }
-grid-sdk = { path = "../grid-sdk" }
 zid = { workspace = true }
 rand = "0.8"
 eframe = "0.33"
@@ -30,8 +29,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
 hex = "0.4"
-hkdf = "0.12"
-sha2 = "0.10"
 ciborium = "0.2"
 argon2 = { version = "0.5.3", features = ["zeroize"] }
 chacha20poly1305 = "0.10.1"

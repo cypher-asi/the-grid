@@ -19,7 +19,6 @@ pub(crate) struct LogEntry {
 pub(crate) enum PeerEvent {
     Connected(String),
     Disconnected(String),
-    Discovered(String),
 }
 
 #[derive(Default)]
@@ -67,18 +66,16 @@ pub(crate) enum SettingsSection {
     Peers,
     Relay,
     Programs,
-    Discovery,
     RpcServer,
     Info,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 7] = [
+    pub const ALL: [SettingsSection; 6] = [
         Self::General,
         Self::Peers,
         Self::Relay,
         Self::Programs,
-        Self::Discovery,
         Self::RpcServer,
         Self::Info,
     ];
@@ -89,7 +86,6 @@ impl SettingsSection {
             Self::Peers => "Peers",
             Self::Relay => "Relay",
             Self::Programs => "Programs",
-            Self::Discovery => "Discovery",
             Self::RpcServer => "RPC Server",
             Self::Info => "Info",
         }
