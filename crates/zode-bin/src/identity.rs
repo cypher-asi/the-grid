@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
 use eframe::egui;
-use zid::{
-    derive_machine_keypair_from_shares, generate_identity, verify_shares, IdentityId, MachineId,
-    MachineKeyCapabilities, ShamirShare,
-};
+use zeroize::Zeroize;
+use zid::{MachineKeyCapabilities, ShamirShare};
 
 use crate::app::ZodeApp;
 use crate::components::tokens::{font_size, spacing};
@@ -16,10 +14,10 @@ use crate::components::{
 use crate::helpers::shorten_id;
 use crate::profile;
 use crate::state::DerivedMachineKey;
-use crate::vault::VaultPlaintext;
+use crate::vault::{self, keys::LoadedIdentity, SHARE_COUNT, SHARE_THRESHOLD};
 
 pub(crate) fn render_identity(app: &mut ZodeApp, ui: &mut egui::Ui) {
-    let has_identity = !app.identity_state.shares.is_empty();
+    let has_identity = app.vault_session.root_key.is_some();
 
     if app.identity_state.recovery_mode {
         render_recovery(app, ui);
@@ -65,47 +63,53 @@ fn render_no_identity(app: &mut ZodeApp, ui: &mut egui::Ui) {
 }
 
 pub(crate) fn generate_new_identity(app: &mut ZodeApp) {
-    let mut rng = rand::thread_rng();
     let mut identity_id = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rng, &mut identity_id);
-
-    let handle = match std::thread::Builder::new()
-        .name("neural-keygen".into())
-        .stack_size(8 * 1024 * 1024)
-        .spawn(move || {
-            let mut rng = rand::thread_rng();
-            generate_identity(3, 5, IdentityId::new(identity_id), &mut rng)
-        }) {
-        Ok(h) => h,
-        Err(e) => {
-            app.identity_state.error = Some(format!("Failed to spawn keygen thread: {e}"));
-            return;
-        }
-    };
-    let result = match handle.join() {
-        Ok(r) => r,
-        Err(_) => {
-            app.identity_state.error = Some("Keygen thread panicked".into());
-            return;
-        }
-    };
-
-    match result {
-        Ok(bundle) => {
-            app.identity_state.shares = bundle.shares;
-            app.identity_state.threshold = bundle.threshold;
-            app.identity_state.identity_id = identity_id;
-            app.identity_state.verifying_key = Some(bundle.verifying_key);
-            app.identity_state.did = Some(bundle.did);
-            app.identity_state.show_shares = true;
-            app.identity_state.error = None;
-            auto_derive_machine_key(app);
-        }
-        Err(e) => {
-            app.identity_state.error = Some(format!("Generation failed: {e}"));
-        }
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut identity_id);
+    match vault::keys::generate_identity(identity_id) {
+        Ok(loaded) => install_identity(app, identity_id, loaded),
+        Err(e) => app.identity_state.error = Some(format!("Generation failed: {e}")),
     }
 }
+
+/// Make `loaded` the current identity. Only the root key is kept; shares
+/// are produced on demand by [`toggle_share_export`].
+fn install_identity(app: &mut ZodeApp, identity_id: [u8; 16], loaded: LoadedIdentity) {
+    app.vault_session.root_key = Some(loaded.root_key);
+    app.identity_state.shares.clear();
+    app.identity_state.show_shares = false;
+    app.identity_state.threshold = SHARE_THRESHOLD;
+    app.identity_state.identity_id = identity_id;
+    app.identity_state.did = Some(loaded.verifying_key.did());
+    app.identity_state.verifying_key = Some(loaded.verifying_key);
+    app.identity_state.error = None;
+    auto_derive_machine_key(app);
+}
+
+/// Export: split the root key into a fresh set of shares and keep them in
+/// memory for display only (never persisted). Calling again hides and
+/// drops them (shares zeroize on drop).
+pub(crate) fn toggle_share_export(app: &mut ZodeApp) {
+    if !app.identity_state.shares.is_empty() {
+        app.identity_state.shares.clear();
+        app.identity_state.show_shares = false;
+        return;
+    }
+    let Some(root_key) = app.vault_session.root_key.as_ref() else {
+        app.identity_state.error = Some("No identity loaded.".into());
+        return;
+    };
+    match vault::export_shares(root_key) {
+        Ok(shares) => {
+            app.identity_state.shares = shares;
+            app.identity_state.error = None;
+        }
+        Err(e) => app.identity_state.error = Some(format!("Share export failed: {e}")),
+    }
+}
+
+/// Warning shown next to exported shares.
+pub(crate) const EXPORT_WARNING: &str = "Store these shares in separate secure locations. \
+     Each export is a new, independent set: never mix shares from different exports.";
 
 fn render_identity_info(app: &mut ZodeApp, ui: &mut egui::Ui) {
     section(ui, "IDENTITY", |ui| {
@@ -122,36 +126,34 @@ fn render_identity_info(app: &mut ZodeApp, ui: &mut egui::Ui) {
             kv_row(
                 ui,
                 "Threshold",
-                &format!(
-                    "{} of {}",
-                    app.identity_state.threshold,
-                    app.identity_state.shares.len()
-                ),
+                &format!("{SHARE_THRESHOLD} of {SHARE_COUNT}"),
             );
         });
 
         ui.add_space(spacing::MD);
 
         ui.horizontal(|ui| {
+            let exported = !app.identity_state.shares.is_empty();
             if std_button(
                 ui,
-                if app.identity_state.show_shares {
+                if exported {
                     "Hide Shares"
                 } else {
-                    "Show Shares"
+                    "Export Shares"
                 },
             ) {
-                app.identity_state.show_shares = !app.identity_state.show_shares;
+                toggle_share_export(app);
             }
             ui.add_space(spacing::MD);
             if std_button(ui, "Clear Identity") {
                 app.identity_state = Default::default();
+                app.vault_session.root_key = None;
             }
         });
 
-        if app.identity_state.show_shares {
+        if !app.identity_state.shares.is_empty() {
             ui.add_space(spacing::MD);
-            warn_label(ui, "Store these shares in separate secure locations.");
+            warn_label(ui, EXPORT_WARNING);
             ui.add_space(spacing::SM);
             for share in &app.identity_state.shares {
                 let hex = share.to_hex();
@@ -195,14 +197,15 @@ fn render_recovery(app: &mut ZodeApp, ui: &mut egui::Ui) {
             ui.add_space(spacing::MD);
             if std_button(ui, "Cancel") {
                 app.identity_state.recovery_mode = false;
-                app.identity_state.recovery_inputs.clear();
-                app.identity_state.recovery_input.clear();
+                clear_recovery_inputs(app);
                 app.identity_state.error = None;
             }
         });
     });
 }
 
+/// Combine the entered shares into the root key; the shares themselves
+/// are discarded (and the inputs zeroized) once the key is recovered.
 pub(crate) fn attempt_recovery(app: &mut ZodeApp) {
     let parsed: Result<Vec<ShamirShare>, _> = app
         .identity_state
@@ -226,51 +229,28 @@ pub(crate) fn attempt_recovery(app: &mut ZodeApp) {
 
     let mut identity_id = app.identity_state.identity_id;
     if identity_id == [0u8; 16] {
-        let mut rng = rand::thread_rng();
-        rand::RngCore::fill_bytes(&mut rng, &mut identity_id);
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut identity_id);
     }
 
-    let handle = match std::thread::Builder::new()
-        .name("neural-recover".into())
-        .stack_size(8 * 1024 * 1024)
-        .spawn(move || verify_shares(&shares, IdentityId::new(identity_id)))
-    {
-        Ok(h) => h,
-        Err(e) => {
-            app.identity_state.error = Some(format!("Failed to spawn recovery thread: {e}"));
-            return;
-        }
-    };
-    let result = match handle.join() {
-        Ok(r) => r,
-        Err(_) => {
-            app.identity_state.error = Some("Recovery thread panicked".into());
-            return;
-        }
-    };
-
-    match result {
-        Ok(info) => {
-            let shares: Vec<ShamirShare> = app
-                .identity_state
-                .recovery_inputs
-                .iter()
-                .filter_map(|h| ShamirShare::from_hex(h.trim()).ok())
-                .collect();
-            app.identity_state.shares = shares;
-            app.identity_state.identity_id = identity_id;
-            app.identity_state.verifying_key = Some(info.verifying_key);
-            app.identity_state.did = Some(info.did);
+    match vault::keys::recover_identity(shares, identity_id) {
+        Ok(loaded) => {
+            clear_recovery_inputs(app);
             app.identity_state.recovery_mode = false;
-            app.identity_state.recovery_inputs.clear();
-            app.identity_state.recovery_input.clear();
-            app.identity_state.error = None;
-            auto_derive_machine_key(app);
+            install_identity(app, identity_id, loaded);
         }
         Err(e) => {
             app.identity_state.error = Some(format!("Recovery failed: {e}"));
         }
     }
+}
+
+/// Zeroize and clear the typed recovery shares.
+pub(crate) fn clear_recovery_inputs(app: &mut ZodeApp) {
+    for input in &mut app.identity_state.recovery_inputs {
+        input.zeroize();
+    }
+    app.identity_state.recovery_inputs.clear();
+    app.identity_state.recovery_input.zeroize();
 }
 
 fn render_machine_keys(app: &mut ZodeApp, ui: &mut egui::Ui) {
@@ -308,34 +288,17 @@ fn auto_derive_machine_key(app: &mut ZodeApp) {
     let caps = MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT;
     let epoch = (app.identity_state.machine_keys.len() as u64) + 1;
 
-    let shares = app.identity_state.shares.clone();
-    let identity_id = app.identity_state.identity_id;
-
-    let handle = match std::thread::Builder::new()
-        .name("neural-derive".into())
-        .stack_size(8 * 1024 * 1024)
-        .spawn(move || {
-            derive_machine_keypair_from_shares(
-                &shares,
-                IdentityId::new(identity_id),
-                MachineId::new(machine_id_bytes),
-                epoch,
-                caps,
-            )
-        }) {
-        Ok(h) => h,
-        Err(e) => {
-            app.identity_state.error = Some(format!("Failed to spawn derivation thread: {e}"));
-            return;
-        }
+    let Some(root_key) = app.vault_session.root_key.as_ref() else {
+        app.identity_state.error = Some("No identity loaded.".into());
+        return;
     };
-    let result = match handle.join() {
-        Ok(r) => r,
-        Err(_) => {
-            app.identity_state.error = Some("Derivation thread panicked".into());
-            return;
-        }
-    };
+    let result = vault::keys::derive_machine_key(
+        root_key,
+        app.identity_state.identity_id,
+        machine_id_bytes,
+        epoch,
+        caps,
+    );
 
     match result {
         Ok(kp) => {
@@ -360,12 +323,12 @@ fn auto_derive_machine_key(app: &mut ZodeApp) {
 }
 
 fn render_save_profile(app: &mut ZodeApp, ui: &mut egui::Ui) {
-    let has_session_password = app.session_password.is_some();
+    let has_session_key = app.vault_session.vault_key.is_some();
     let mut do_save = false;
 
     section(ui, "SAVE PROFILE", |ui| {
-        if has_session_password {
-            hint_label(ui, "Vault will be updated using your session password.");
+        if has_session_key {
+            hint_label(ui, "Vault will be updated using your session key.");
             ui.add_space(spacing::MD);
             if action_button(ui, "Update Vault") {
                 do_save = true;
@@ -386,6 +349,8 @@ fn render_save_profile(app: &mut ZodeApp, ui: &mut egui::Ui) {
                 ui.end_row();
 
                 field_label(ui, "Password");
+                // egui may keep copies of typed text outside our control
+                // (residual risk); our buffer is zeroized after use.
                 ui.add(
                     text_input_password(&mut app.identity_state.save_password, 200.0)
                         .hint_text("Vault encryption password"),
@@ -411,6 +376,10 @@ fn render_save_profile(app: &mut ZodeApp, ui: &mut egui::Ui) {
 }
 
 fn save_profile_to_disk(app: &mut ZodeApp) {
+    let Some(root_key) = app.vault_session.root_key.clone() else {
+        app.identity_state.save_status = Some("No identity loaded".into());
+        return;
+    };
     let mk = match app.identity_state.machine_keys.last() {
         Some(mk) => mk,
         None => {
@@ -425,25 +394,18 @@ fn save_profile_to_disk(app: &mut ZodeApp) {
         .map(|z| z.keypair_protobuf().to_vec())
         .unwrap_or_default();
 
-    let plaintext = VaultPlaintext {
-        shares: app
-            .identity_state
-            .shares
-            .iter()
-            .map(|s| s.to_hex())
-            .collect(),
-        identity_id: app.identity_state.identity_id,
-        machine_id: mk.machine_id,
-        epoch: mk.epoch,
-        capabilities: mk.capabilities.bits(),
-        libp2p_keypair: libp2p_bytes,
-    };
+    let plaintext =
+        vault::keys::build_plaintext(&root_key, app.identity_state.identity_id, mk, libp2p_bytes);
 
     let base = profile::base_dir();
 
     if let Some(ref profile_id) = app.active_profile_id.clone() {
-        let password = app.session_password.clone().unwrap_or_default();
-        match profile::update_vault(&base, profile_id, &plaintext, &password) {
+        let Some(vault_key) = app.vault_session.vault_key.as_ref() else {
+            app.identity_state.save_status =
+                Some("Session key missing: lock and unlock to save.".into());
+            return;
+        };
+        match profile::update_vault(&base, profile_id, &plaintext, vault_key) {
             Ok(()) => {
                 app.identity_state.pending_save = false;
                 app.identity_state.save_status = Some("Vault updated.".into());
@@ -453,8 +415,7 @@ fn save_profile_to_disk(app: &mut ZodeApp) {
             }
         }
     } else {
-        let password = app.identity_state.save_password.clone();
-        if password.is_empty() {
+        if app.identity_state.save_password.is_empty() {
             app.identity_state.save_status = Some("Password is required.".into());
             return;
         }
@@ -463,6 +424,16 @@ fn save_profile_to_disk(app: &mut ZodeApp) {
             app.identity_state.save_status = Some("Profile name is required.".into());
             return;
         }
+
+        let sealed = vault::encrypt_vault(&plaintext, &app.identity_state.save_password);
+        app.identity_state.save_password.zeroize();
+        let (sealed_vault, vault_key) = match sealed {
+            Ok(v) => v,
+            Err(e) => {
+                app.identity_state.save_status = Some(format!("Save failed: {e}"));
+                return;
+            }
+        };
 
         let peer_id = app
             .zode
@@ -477,14 +448,12 @@ fn save_profile_to_disk(app: &mut ZodeApp) {
                 name,
                 peer_id,
                 did,
-                plaintext,
-                password: password.clone(),
+                sealed_vault,
             },
         ) {
             Ok(meta) => {
                 app.active_profile_id = Some(meta.id.clone());
-                app.session_password = Some(password);
-                app.identity_state.save_password.clear();
+                app.vault_session.vault_key = Some(vault_key);
                 app.identity_state.pending_save = false;
                 app.identity_state.save_status = Some("Profile saved.".into());
                 app.profiles.push(meta);

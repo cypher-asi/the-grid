@@ -563,7 +563,14 @@ time. The fix replaces it with a constant-time Barrett reduction and ships in ml
   key, wrapped to each member with a signed `KeyEnvelopeEntry` inside a `ChannelKeyRecord`
   published as a public entry by the creator. The constant-derived Interlink test key is deleted;
   the shared test channel is now a public channel with signed messages.
-- **p3-vault:** see the vault notes below.
+- **p3-vault:** `crates/zode-bin/src/vault/`. Format v2 is a 58-byte header (`ZVLT`, version 2,
+  KDF id 1 = Argon2id v0x13, m/t/p costs, 16-byte salt, 24-byte nonce) followed by the
+  XChaCha20-Poly1305 ciphertext; the header is the associated data. Defaults are 128 MiB, 3 passes,
+  1 lane; files outside 64 MiB-4 GiB, 2-20 passes or 1-16 lanes are refused before Argon2 runs. The
+  vault stores the 32-byte root key, not Shamir shares; shares are made only on export and used
+  only for recovery. Passwords live in `Zeroizing<String>` and are cleared after use; the session
+  keeps the derived key, not the password. Files are written 0600 through a temp file and rename.
+  Old vaults are refused with a message to recover from shares.
 
 ### Tests for the done criteria
 
