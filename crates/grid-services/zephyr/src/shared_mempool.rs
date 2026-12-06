@@ -129,11 +129,10 @@ mod tests {
 
     fn dummy_spend(nullifier_byte: u8) -> SpendTransaction {
         SpendTransaction {
-            input_commitment: NoteCommitment([0; 32]),
-            nullifier: Nullifier([nullifier_byte; 32]),
+            input_commitment: NoteCommitment([0; 48]),
+            nullifier: Nullifier([nullifier_byte; 48]),
             outputs: vec![],
             proof: vec![],
-            public_signals: vec![],
         }
     }
 
@@ -166,7 +165,7 @@ mod tests {
         mp.insert(0, dummy_spend(2));
         mp.insert(0, dummy_spend(3));
 
-        mp.remove_nullifiers(0, &[Nullifier([1; 32]), Nullifier([3; 32])]);
+        mp.remove_nullifiers(0, &[Nullifier([1; 48]), Nullifier([3; 48])]);
         assert_eq!(mp.len(0), 1);
     }
 

@@ -3,13 +3,17 @@ use serde::{Deserialize, Serialize};
 pub type ZoneId = u32;
 pub type EpochId = u64;
 
-/// A note commitment: `C = Poseidon(value || owner_pubkey || r)`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct NoteCommitment(#[serde(with = "serde_bytes")] pub [u8; 32]);
+/// Length of commitments and nullifiers: 12 KoalaBear elements.
+pub const DIGEST_LEN: usize = 48;
 
-/// A nullifier: `N = Poseidon(owner_secret || C)`.
+/// A note commitment: `C = H_NOTE([value, r], owner_pk)`, Poseidon2 over
+/// KoalaBear (`grid_proof_stark::spend`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct Nullifier(#[serde(with = "serde_bytes")] pub [u8; 32]);
+pub struct NoteCommitment(#[serde(with = "serde_bytes")] pub [u8; DIGEST_LEN]);
+
+/// A nullifier: `N = H_NULL(spend_secret, C)`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Nullifier(#[serde(with = "serde_bytes")] pub [u8; DIGEST_LEN]);
 
 impl AsRef<[u8]> for Nullifier {
     fn as_ref(&self) -> &[u8] {
@@ -31,7 +35,11 @@ pub struct NoteOutput {
     pub encrypted_data: Vec<u8>,
 }
 
-/// A spend transaction with ZK proof.
+/// A spend transaction with its STARK spend proof.
+///
+/// The proof's public values are this transaction's own `input_commitment`,
+/// `nullifier` and output commitments (exactly two outputs); a hash of the
+/// outputs' `encrypted_data` is bound into its transcript.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpendTransaction {
     pub input_commitment: NoteCommitment,
@@ -39,7 +47,6 @@ pub struct SpendTransaction {
     pub outputs: Vec<NoteOutput>,
     #[serde(with = "serde_bytes")]
     pub proof: Vec<u8>,
-    pub public_signals: Vec<[u8; 32]>,
 }
 
 /// A validator in the global pool.

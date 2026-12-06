@@ -109,8 +109,13 @@ impl FriSettings {
 /// log2 of the trace height for a bucket: large enough for the statement
 /// and for the hiding budget of [`HidingFriPcs`].
 pub fn log_height(bucket: Bucket, fri: &FriSettings) -> usize {
+    log_height_for(bucket.used_rows(), fri)
+}
+
+/// log2 of the trace height for a statement using `used_rows` rows.
+pub fn log_height_for(used_rows: usize, fri: &FriSettings) -> usize {
     let hiding = 2 * (fri.num_queries + EXT_DEGREE * MAIN_OPENING_POINTS);
-    let rows = bucket.used_rows().max(hiding).next_power_of_two();
+    let rows = used_rows.max(hiding).next_power_of_two();
     rows.trailing_zeros() as usize
 }
 
@@ -144,6 +149,12 @@ pub fn stark_config(
     bucket: Bucket,
     schema_hash: &[u8],
 ) -> Result<Config, StarkError> {
+    stark_config_with(fri, domain_separator(bucket, fri, schema_hash))
+}
+
+/// Build the zero-knowledge configuration with fresh OS-seeded RNGs and a
+/// transcript that starts from `separator`.
+pub fn stark_config_with(fri: &FriSettings, separator: Vec<u8>) -> Result<Config, StarkError> {
     let u64_hash = U64Hash::new(KeccakF {});
     let val_mmcs = ValMmcs::new(
         FieldHash::new(u64_hash),
@@ -159,8 +170,7 @@ pub fn stark_config(
         EXT_DEGREE,
         os_rng()?,
     );
-    let challenger =
-        Challenger::from_hasher(domain_separator(bucket, fri, schema_hash), Keccak256Hash {});
+    let challenger = Challenger::from_hasher(separator, Keccak256Hash {});
     Ok(StarkConfig::new(pcs, challenger).with_ood_proof_of_work_bits(fri.ood_pow_bits))
 }
 

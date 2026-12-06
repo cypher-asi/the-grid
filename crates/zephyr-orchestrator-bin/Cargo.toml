@@ -15,7 +15,7 @@ grid-service = { path = "../grid-service" }
 zode = { path = "../zode" }
 grid-storage = { path = "../grid-storage" }
 grid-programs-zephyr = { path = "../grid-programs/zephyr" }
-grid-services-zephyr = { path = "../grid-services/zephyr" }
+grid-services-zephyr = { path = "../grid-services/zephyr", features = ["test-skip-proof-verification"] }
 grid-net = { path = "../grid-net" }
 grid-crypto = { path = "../grid-crypto" }
 rand = "0.8"

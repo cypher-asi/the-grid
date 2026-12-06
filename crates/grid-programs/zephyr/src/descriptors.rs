@@ -223,11 +223,6 @@ impl ZephyrSpendDescriptor {
                     value_type: CborType::ByteString,
                     optional: false,
                 },
-                FieldDef {
-                    key: "public_signals".into(),
-                    value_type: CborType::Array,
-                    optional: false,
-                },
             ],
         }
     }

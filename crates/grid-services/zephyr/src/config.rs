@@ -50,8 +50,9 @@ pub struct ZephyrConfig {
     #[serde(default)]
     pub self_validate: bool,
     /// When true, spend-proof verification is skipped for all
-    /// transactions.  Useful for load testing with dummy proofs.
-    /// Production deployments should set this to `false`.
+    /// transactions, for load tests with dummy proofs. Honored only when
+    /// the crate is built with the `test-skip-proof-verification` feature;
+    /// otherwise the service refuses to start. Off by default.
     #[serde(default = "default_skip_proof_verification")]
     pub skip_proof_verification: bool,
 }
@@ -71,8 +72,11 @@ fn default_round_interval_ms() -> u64 {
 fn default_quorum_threshold() -> usize {
     4
 }
+/// Transactions per block. A spend proof is about 210 KiB, so 8
+/// transactions (about 1.7 MiB) keep a proposal under the 2 MiB gossip and
+/// 4 MiB z2z message limits.
 fn default_max_block_size() -> usize {
-    512
+    8
 }
 fn default_round_timeout_ticks() -> u32 {
     50
@@ -81,7 +85,7 @@ fn default_max_pending_certs() -> usize {
     64
 }
 fn default_skip_proof_verification() -> bool {
-    true
+    false
 }
 
 impl Default for ZephyrConfig {

@@ -446,13 +446,26 @@ impl ZoneTaskState {
         }
     }
 
-    /// Check nullifier freshness for all transactions in a proposal.
-    /// Returns `false` (reject) if any check fails.
-    ///
-    /// Spend proofs are not checked yet: the Groth16 placeholder was removed
-    /// in PQ Phase 5 (p5-shape-a) and the STARK spend proof replaces it in
-    /// p5-zephyr-spend.
+    /// Verify the spend proof of every transaction in a proposal against
+    /// the transaction's own fields, then report stale nullifiers.
+    /// Returns `false` (reject) if any proof fails.
     fn verify_proposal_transactions(&self, proposal: &Block) -> bool {
+        if let Some(checker) = &self.proof_check {
+            if let Some(i) = proposal
+                .transactions
+                .iter()
+                .position(|tx| !checker.check(tx))
+            {
+                warn!(
+                    zone_id = self.zone_id,
+                    block_hash = %hex::encode(&proposal.block_hash[..8]),
+                    tx_index = i,
+                    "rejecting proposal: spend proof verification failed"
+                );
+                return false;
+            }
+        }
+
         let mut stale_count = 0usize;
         for (i, tx) in proposal.transactions.iter().enumerate() {
             if self.nullifier_set.contains(&tx.nullifier) {

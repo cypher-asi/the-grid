@@ -2755,6 +2755,7 @@ dependencies = [
  "grid-core",
  "grid-crypto",
  "grid-programs-zephyr",
+ "grid-proof-stark",
  "grid-service",
  "hex",
  "indexmap",

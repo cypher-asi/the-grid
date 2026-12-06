@@ -7,6 +7,7 @@ pub mod crypto;
 pub mod epoch;
 pub mod gossip;
 pub mod mempool;
+pub mod proof;
 pub mod publishing;
 pub mod routing;
 pub mod service;

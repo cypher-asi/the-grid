@@ -19,7 +19,7 @@ mod tests {
 
     #[test]
     fn deterministic_same_nullifier_same_zone() {
-        let n = Nullifier([0xAB; 32]);
+        let n = Nullifier([0xAB; 48]);
         let z1 = zone_for_nullifier(&n, 256);
         let z2 = zone_for_nullifier(&n, 256);
         assert_eq!(z1, z2);
@@ -28,7 +28,7 @@ mod tests {
     #[test]
     fn result_within_range() {
         for i in 0u8..=255 {
-            let n = Nullifier([i; 32]);
+            let n = Nullifier([i; 48]);
             let zone = zone_for_nullifier(&n, 256);
             assert!(zone < 256, "zone {zone} out of range for A=256");
         }
@@ -36,8 +36,8 @@ mod tests {
 
     #[test]
     fn different_nullifiers_may_differ() {
-        let n1 = Nullifier([0x00; 32]);
-        let n2 = Nullifier([0xFF; 32]);
+        let n1 = Nullifier([0x00; 48]);
+        let n2 = Nullifier([0xFF; 48]);
         let z1 = zone_for_nullifier(&n1, 256);
         let z2 = zone_for_nullifier(&n2, 256);
         // Probabilistically different (would need a specific collision to be equal).
@@ -48,13 +48,13 @@ mod tests {
 
     #[test]
     fn single_zone_always_zero() {
-        let n = Nullifier([0x42; 32]);
+        let n = Nullifier([0x42; 48]);
         assert_eq!(zone_for_nullifier(&n, 1), 0);
     }
 
     #[test]
     fn known_vector() {
-        let n = Nullifier([0u8; 32]);
+        let n = Nullifier([0u8; 48]);
         let hash = sha2::Sha256::digest(n.as_ref());
         let expected_u32 = u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]]);
         let expected_zone = expected_u32 % 256;
@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn routing_is_consistent_across_zone_counts() {
-        let n = Nullifier([0x77; 32]);
+        let n = Nullifier([0x77; 48]);
         let hash = sha2::Sha256::digest(n.as_ref());
         let raw = u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]]);
 
@@ -77,7 +77,7 @@ mod tests {
         let total_zones = 8u32;
         let mut counts = vec![0u32; total_zones as usize];
         for i in 0..1024u32 {
-            let mut bytes = [0u8; 32];
+            let mut bytes = [0u8; 48];
             bytes[..4].copy_from_slice(&i.to_le_bytes());
             let n = Nullifier(bytes);
             let zone = zone_for_nullifier(&n, total_zones) as usize;
