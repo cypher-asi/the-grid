@@ -169,7 +169,9 @@ pub(crate) fn encode_ml_dsa87_vk(key: &ml_dsa::VerifyingKey<MlDsa87>) -> Vec<u8>
 
 /// Decode an ML-DSA-87 verifying key (2592 bytes, no tag), checking that the
 /// encoding is canonical.
-pub(crate) fn decode_ml_dsa87_vk(bytes: &[u8]) -> Result<ml_dsa::VerifyingKey<MlDsa87>, CryptoError> {
+pub(crate) fn decode_ml_dsa87_vk(
+    bytes: &[u8],
+) -> Result<ml_dsa::VerifyingKey<MlDsa87>, CryptoError> {
     let enc = ml_dsa::EncodedVerifyingKey::<MlDsa87>::try_from(bytes).map_err(|_| {
         CryptoError::InvalidLength {
             what: "ML-DSA-87 verifying key",

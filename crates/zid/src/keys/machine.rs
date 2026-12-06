@@ -199,22 +199,24 @@ fn fixed<const N: usize>(bytes: &[u8]) -> Result<[u8; N], CryptoError> {
 }
 
 fn decode_caps(bytes: &[u8]) -> Result<MachineKeyCapabilities, CryptoError> {
-    MachineKeyCapabilities::from_bits(u32::from_le_bytes(fixed(bytes)?))
-        .ok_or(CryptoError::InvalidEncoding("unknown machine capability bits"))
+    MachineKeyCapabilities::from_bits(u32::from_le_bytes(fixed(bytes)?)).ok_or(
+        CryptoError::InvalidEncoding("unknown machine capability bits"),
+    )
 }
 
 fn decode_ml_kem1024_ek(bytes: &[u8]) -> Result<KemEncapKey, CryptoError> {
-    let arr = ml_kem::Key::<KemEncapKey>::try_from(bytes).map_err(|_| {
-        CryptoError::InvalidLength {
+    let arr =
+        ml_kem::Key::<KemEncapKey>::try_from(bytes).map_err(|_| CryptoError::InvalidLength {
             what: "ML-KEM-1024 encapsulation key",
             expected: ML_KEM_1024_ENCAPSULATION_KEY_LEN,
             got: bytes.len(),
-        }
-    })?;
+        })?;
     let ek = KemEncapKey::new(&arr)
         .map_err(|_| CryptoError::InvalidEncoding("ML-KEM-1024 encapsulation key"))?;
     if ek.to_bytes().as_slice() != bytes {
-        return Err(CryptoError::InvalidEncoding("ML-KEM-1024 encapsulation key"));
+        return Err(CryptoError::InvalidEncoding(
+            "ML-KEM-1024 encapsulation key",
+        ));
     }
     Ok(ek)
 }
