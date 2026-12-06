@@ -1,0 +1,30 @@
+[package]
+name = "z2z"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.87"
+description = "Post-quantum-only transport: ML-KEM-1024 + ML-DSA-87 handshake and ChaCha20-Poly1305 records over TCP"
+license = "MIT"
+
+[lib]
+name = "z2z"
+
+[dependencies]
+# Pinned exactly, same versions and features as crates/zid.
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+ml-kem = { version = "=0.3.4", default-features = false, features = ["alloc", "hazmat", "zeroize"] }
+# OS randomness in the rand_core 0.10 API that ml-dsa and ml-kem expect.
+getrandom = { version = "0.4", features = ["sys_rng"] }
+sha3 = "0.10"
+sha2 = "0.10"
+hkdf = "0.12"
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+zeroize = "1"
+subtle = "2.6"
+hex = "0.4"
+thiserror = "2"
+tokio = { version = "1", features = ["net", "io-util", "time", "rt", "macros", "sync"] }
+
+[dev-dependencies]
+zid = { workspace = true, features = ["testkit"] }
+tokio = { version = "1", features = ["net", "io-util", "time", "rt", "macros", "sync", "test-util"] }
