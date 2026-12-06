@@ -1,6 +1,7 @@
 //! The one error type of the crate.
 
 use crate::identity::NodeId;
+use crate::reqres::Refusal;
 
 /// Everything that can go wrong in z2z. Any error on a connection closes it.
 #[derive(Debug, thiserror::Error)]
@@ -92,6 +93,71 @@ pub enum Error {
     /// A DNS name did not resolve to any address.
     #[error("could not resolve {0}")]
     Resolve(String),
+    /// There is no connection to this peer.
+    #[error("not connected to {0}")]
+    NotConnected(NodeId),
+    /// The peer answered a request with an error response.
+    #[error("request refused: {0:?}")]
+    Refused(Refusal),
+    /// A local limit was hit (connections, requests in flight, caches).
+    #[error("limit reached: {0}")]
+    Limit(&'static str),
+    /// The peer is temporarily banned.
+    #[error("peer {0} is banned")]
+    Banned(NodeId),
+}
+
+impl Clone for Error {
+    /// Clones every variant; an I/O source is rebuilt from its kind and
+    /// message (`std::io::Error` is not `Clone`).
+    fn clone(&self) -> Self {
+        match self {
+            Self::Io { context, source } => Self::Io {
+                context,
+                source: std::io::Error::new(source.kind(), source.to_string()),
+            },
+            Self::Timeout(s) => Self::Timeout(s),
+            Self::BadLength {
+                what,
+                expected,
+                got,
+            } => Self::BadLength {
+                what,
+                expected: *expected,
+                got: *got,
+            },
+            Self::TooLong { what, max, got } => Self::TooLong {
+                what,
+                max: *max,
+                got: *got,
+            },
+            Self::UnknownSuite(s) => Self::UnknownSuite(*s),
+            Self::Decrypt(s) => Self::Decrypt(s),
+            Self::Encrypt(s) => Self::Encrypt(s),
+            Self::WrongPeer { expected, got } => Self::WrongPeer {
+                expected: *expected,
+                got: *got,
+            },
+            Self::BadSignature(s) => Self::BadSignature(s),
+            Self::InvalidKey(s) => Self::InvalidKey(s),
+            Self::Signing(s) => Self::Signing(s.clone()),
+            Self::Randomness(s) => Self::Randomness(s.clone()),
+            Self::InvalidNodeId(s) => Self::InvalidNodeId(s),
+            Self::InvalidAddr { input, reason } => Self::InvalidAddr {
+                input: input.clone(),
+                reason,
+            },
+            Self::Protocol(s) => Self::Protocol(s),
+            Self::Closed => Self::Closed,
+            Self::Unsupported(s) => Self::Unsupported(s),
+            Self::Config(s) => Self::Config(s),
+            Self::Resolve(s) => Self::Resolve(s.clone()),
+            Self::NotConnected(n) => Self::NotConnected(*n),
+            Self::Refused(r) => Self::Refused(*r),
+            Self::Limit(s) => Self::Limit(s),
+            Self::Banned(n) => Self::Banned(*n),
+        }
+    }
 }
 
 impl Error {
