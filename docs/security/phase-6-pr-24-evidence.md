@@ -13,4 +13,11 @@
 
 ## Landing record
 
-RUS515 owns repair and shipping. No head-specific check results or landing are asserted here. Reconcile the tested tree with the landing commit before carrying forward a result; do not treat a workflow definition or the evidence branch's CI as a PR #24 run.
+RUS515, the repair and shipping owner, reported the following in handoff `29dbbf643c2f`:
+
+| Revision | Evidence | Limit |
+| --- | --- | --- |
+| `90a0f434` | Queue attempt `q28`: `cargo build --workspace --all-targets` failed. | Owner-confirmed historical result; not evidence of the current PR head or a subsequent run. |
+| `bb2717af` | Private checkpoint of the Interlink module and UI repair. | Not a PR update. No passing build, test, or screen demonstration was supplied. |
+
+No landing commit has been verified. Reconcile the tested tree with the landing commit before carrying forward a result; do not treat a workflow definition or the evidence branch's CI as a PR #24 run.
