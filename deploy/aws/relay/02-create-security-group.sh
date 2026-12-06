@@ -15,6 +15,15 @@ if [[ -n "${EC2_SECURITY_GROUP_ID:-}" ]]; then
   exit 0
 fi
 
+if [[ -z "${SSH_INGRESS_CIDR:-}" ]]; then
+  echo "SSH_INGRESS_CIDR is not set. Set it in .env to the address range allowed to SSH in (for example 203.0.113.7/32)." >&2
+  exit 1
+fi
+if [[ "${SSH_INGRESS_CIDR}" == "0.0.0.0/0" || "${SSH_INGRESS_CIDR}" == "::/0" ]]; then
+  echo "Refusing to open SSH to the whole internet. Set SSH_INGRESS_CIDR to a specific range." >&2
+  exit 1
+fi
+
 SG_NAME="${RELAY_NAME}-sg"
 echo "Creating security group ${SG_NAME} in ${EC2_VPC_ID}..."
 SG_ID="$(aws_cmd ec2 create-security-group \
@@ -24,11 +33,11 @@ SG_ID="$(aws_cmd ec2 create-security-group \
   --query 'GroupId' \
   --output text)"
 
-echo "Authorizing inbound SSH (22/tcp) and relay (${RELAY_PORT}/tcp)..."
+echo "Authorizing inbound SSH (22/tcp) from ${SSH_INGRESS_CIDR} and relay (${RELAY_PORT}/tcp)..."
 aws_cmd ec2 authorize-security-group-ingress \
   --group-id "${SG_ID}" \
   --ip-permissions \
-  "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=0.0.0.0/0}]" \
+  "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${SSH_INGRESS_CIDR}}]" \
   "IpProtocol=tcp,FromPort=${RELAY_PORT},ToPort=${RELAY_PORT},IpRanges=[{CidrIp=0.0.0.0/0}]"
 
 save_state "EC2_SECURITY_GROUP_ID" "${SG_ID}"
