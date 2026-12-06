@@ -147,6 +147,13 @@ Done when:
 
 Naming: the user renamed "libz2z" to "z2z" (crate `crates/z2z`); every reference in this plan uses the new name.
 
+Relay decision (user, during Phase 4): there is no AWS/EC2 relay host to rotate or redeploy, so the
+leaked relay key needs no rotation and the redeploy is not a blocker. Phase 4 does the code side
+only: `grid-relayd` runs over the z2z relay server, the deploy scripts and `docs/run-a-relay.md`
+stay current so a relay can be stood up later, the code ships no default relay address that points
+at a host that will not answer, and the Phase 4 done checks prove the relay path with a relay
+started inside the test.
+
 The new crate is `crates/z2z`. Its rules:
 - A module exists only if `crates/grid-net` or `crates/grid-relayd` calls it.
 - It depends on no `grid-*` crate and not on zid. Signing goes through a small `Signer` trait;
