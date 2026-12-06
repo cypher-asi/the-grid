@@ -2,10 +2,18 @@
 //! `docs/security/pq-hardening-plan.md` at the zode level. Real
 //! [`zode::Zode`]s with temporary storage talk over loopback z2z, directly
 //! and through a z2z relay started inside the test.
+//!
+//! Phase 6 (p6-gates) adds `authz` (every sector request type from a remote
+//! peer: writers, KV, unserved programs, sector filter), `proofs` (Interlink
+//! v2 encrypted appends with wrong proofs) and `flood` (a flooding peer
+//! next to honest traffic).
 
+mod authz;
 mod batch;
 mod direct;
+mod flood;
 mod forged;
+mod proofs;
 mod relay;
 
 use std::future::Future;
@@ -87,6 +95,11 @@ impl TestZode {
     /// [`batch_pid`] test program subscribed and an entry limit large
     /// enough for 330 KiB entries.
     pub async fn start(network: NetworkConfig) -> Self {
+        Self::start_with(network, |_| {}).await
+    }
+
+    /// Like [`TestZode::start`], with `adjust` applied to the config last.
+    pub async fn start_with(network: NetworkConfig, adjust: impl FnOnce(&mut ZodeConfig)) -> Self {
         let dir = TempDir::new().unwrap();
         let mut config = ZodeConfig {
             network,
@@ -99,6 +112,7 @@ impl TestZode {
         config.storage.path = dir.path().join("data");
         config.rpc.enabled = false;
         config.topics.insert(batch_pid());
+        adjust(&mut config);
         let zode = Zode::start(config).await.unwrap();
         Self { zode, _dir: dir }
     }

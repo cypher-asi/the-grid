@@ -32,6 +32,10 @@ zid = { workspace = true }
 
 [dev-dependencies]
 async-trait = "0.1"
+# p6-gates proof tests: the SDK's Interlink v2 prover, and field elements to
+# build malformed-padding witnesses with grid-proof-stark's trace builder.
+grid-sdk = { path = "../grid-sdk" }
+p3-field = "=0.8.0"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 z2z = { path = "../z2z", features = ["relay-server"] }

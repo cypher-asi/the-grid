@@ -4,6 +4,7 @@ mod connectivity;
 mod gossip;
 mod ids;
 mod large;
+mod malformed;
 
 use std::net::SocketAddr;
 use std::time::Duration;
