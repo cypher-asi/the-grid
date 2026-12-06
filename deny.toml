@@ -1,0 +1,121 @@
+# cargo-deny configuration for the GRID.
+#
+#   cargo deny check advisories        enforced in CI
+#   cargo deny check sources           enforced in CI
+#   cargo deny check bans -W banned    reported in CI; becomes an error in
+#                                      Phase 6 of the post-quantum migration
+#
+# The GRID is moving to post-quantum-only cryptography
+# (docs/security/pq-hardening-plan.md). The ban list below names every
+# elliptic-curve, RSA, pairing, TLS and libp2p crate that must be gone from the
+# dependency graph by the end of that work.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# Each ignored advisory has a reason and names the change that removes it.
+# Nothing here can be fixed by `cargo update` alone; delete an entry as soon as
+# its crate leaves Cargo.lock (cargo-deny warns about unused entries).
+ignore = [
+    # PQ Phase 3 (p3-zid): zid moves to ml-dsa >= 0.1.0-rc.3, pinned exactly.
+    # Until then, ML-DSA signing leaks timing in Decompose.
+    { id = "RUSTSEC-2025-0144", reason = "ml-dsa 0.0.4 via zid; fixed by the ml-dsa upgrade in PQ Phase 3 (p3-zid)" },
+
+    # PQ Phases 3-4: Ed25519 leaves zid, Zephyr and libp2p-identity. The fix
+    # needs curve25519-dalek 5, which ed25519-dalek 2 cannot use.
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4 via ed25519-dalek and libp2p; removed with Ed25519 in PQ Phases 3-4" },
+
+    # PQ Phase 4: libz2z replaces libp2p.
+    { id = "RUSTSEC-2026-0534", reason = "libp2p-gossipsub 0.49 (fix only in 0.50); libp2p removed in PQ Phase 4" },
+    { id = "RUSTSEC-2026-0105", reason = "core2 unmaintained, via multihash/libp2p-core; libp2p removed in PQ Phase 4" },
+    { crate = "core2@0.4.0", reason = "all versions yanked; via multihash/libp2p-core, removed in PQ Phase 4" },
+
+    # PQ Phase 5: hash-based proofs replace Groth16 and arkworks.
+    { id = "RUSTSEC-2024-0388", reason = "derivative unmaintained (proc macro), via arkworks; removed in PQ Phase 5" },
+    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained (proc macro), via arkworks; removed in PQ Phase 5" },
+    { id = "RUSTSEC-2025-0055", reason = "tracing-subscriber 0.2 via ark-relations; removed with arkworks in PQ Phase 5" },
+
+    # Outside the migration, with no fixed release in range. Reviewed in p6-cleanup.
+    { id = "RUSTSEC-2026-0441", reason = "pin-utils unmaintained, via hyper/axum; no replacement released" },
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.38 via wayland-scanner, a proc macro parsing bundled protocol XML at build time" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.38 via wayland-scanner, a proc macro parsing bundled protocol XML at build time" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, via egui/winit font rendering in the desktop app" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained, via accesskit/atspi in the desktop app" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained, via accesskit/atspi in the desktop app" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained, via accesskit/atspi in the desktop app" },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+deny = [
+    # Elliptic-curve signatures and key agreement.
+    { crate = "curve25519-dalek", reason = "elliptic-curve cryptography; use ML-DSA and ML-KEM" },
+    { crate = "ed25519", reason = "elliptic-curve cryptography; use ML-DSA" },
+    { crate = "ed25519-dalek", reason = "elliptic-curve cryptography; use ML-DSA" },
+    { crate = "x25519-dalek", reason = "elliptic-curve cryptography; use ML-KEM" },
+    { crate = "ed448-goldilocks", reason = "elliptic-curve cryptography" },
+    { crate = "elliptic-curve", reason = "elliptic-curve cryptography" },
+    { crate = "ecdsa", reason = "elliptic-curve cryptography" },
+    { crate = "k256", reason = "elliptic-curve cryptography" },
+    { crate = "p256", reason = "elliptic-curve cryptography" },
+    { crate = "p384", reason = "elliptic-curve cryptography" },
+    { crate = "p521", reason = "elliptic-curve cryptography" },
+    { crate = "secp256k1", reason = "elliptic-curve cryptography" },
+    { crate = "rsa", reason = "classical public-key cryptography" },
+    { crate = "dsa", reason = "classical public-key cryptography" },
+
+    # Classical transport security stacks.
+    { crate = "ring", reason = "classical cryptography library" },
+    { crate = "aws-lc-rs", reason = "classical cryptography library" },
+    { crate = "openssl", reason = "classical cryptography library" },
+    { crate = "native-tls", reason = "classical TLS" },
+    { crate = "rustls", reason = "classical TLS" },
+    { crate = "rustls-webpki", reason = "classical TLS" },
+    { crate = "rcgen", reason = "classical X.509" },
+    { crate = "x509-parser", reason = "classical X.509" },
+    { crate = "snow", reason = "Noise over X25519" },
+    { crate = "quinn", reason = "QUIC over classical TLS" },
+    { crate = "quinn-proto", reason = "QUIC over classical TLS" },
+
+    # Pairing-based proofs (Groth16 over BN254).
+    { crate = "ark-bn254", reason = "pairing-based proofs; use the hash-based proof system" },
+    { crate = "ark-ec", reason = "pairing-based proofs; use the hash-based proof system" },
+    { crate = "ark-groth16", reason = "pairing-based proofs; use the hash-based proof system" },
+    { crate = "ark-snark", reason = "pairing-based proofs; use the hash-based proof system" },
+    { crate = "ark-crypto-primitives", reason = "pairing-based proofs; use the hash-based proof system" },
+    { crate = "ark-r1cs-std", reason = "pairing-based proofs; use the hash-based proof system" },
+    { crate = "ark-relations", reason = "pairing-based proofs; use the hash-based proof system" },
+    { crate = "ark-ff", reason = "pairing-based proofs; use the hash-based proof system" },
+    { crate = "ark-poly", reason = "pairing-based proofs; use the hash-based proof system" },
+    { crate = "ark-serialize", reason = "pairing-based proofs; use the hash-based proof system" },
+    { crate = "ark-std", reason = "pairing-based proofs; use the hash-based proof system" },
+
+    # libp2p and its addressing stack; replaced by libz2z.
+    { crate = "libp2p", reason = "replaced by libz2z" },
+    { crate = "libp2p-core", reason = "replaced by libz2z" },
+    { crate = "libp2p-identity", reason = "replaced by libz2z" },
+    { crate = "libp2p-swarm", reason = "replaced by libz2z" },
+    { crate = "libp2p-noise", reason = "replaced by libz2z" },
+    { crate = "libp2p-tls", reason = "replaced by libz2z" },
+    { crate = "libp2p-quic", reason = "replaced by libz2z" },
+    { crate = "libp2p-tcp", reason = "replaced by libz2z" },
+    { crate = "libp2p-yamux", reason = "replaced by libz2z" },
+    { crate = "libp2p-gossipsub", reason = "replaced by libz2z" },
+    { crate = "libp2p-kad", reason = "replaced by libz2z" },
+    { crate = "libp2p-relay", reason = "replaced by libz2z" },
+    { crate = "libp2p-request-response", reason = "replaced by libz2z" },
+    { crate = "libp2p-identify", reason = "replaced by libz2z" },
+    { crate = "libp2p-ping", reason = "replaced by libz2z" },
+    { crate = "multiaddr", reason = "replaced by libz2z addresses" },
+    { crate = "multihash", reason = "replaced by libz2z addresses" },
+    { crate = "yamux", reason = "replaced by libz2z" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

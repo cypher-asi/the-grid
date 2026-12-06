@@ -10,6 +10,6 @@ zfs-zode-*/
 *.key
 *.log
 .env
-deploy/**/.keys/
-deploy/**/.state
+.keys/
+.state
 deploy/**/artifacts/

@@ -1,0 +1,434 @@
+# PQ-Only Security Hardening for the GRID
+
+This is the working plan for moving the GRID to post-quantum-only cryptography and closing the
+security gaps found in review. Phases run in order and each one lands separately. Decisions and
+findings are recorded here as each phase lands, so later phases (and other contributors) can
+refer back to them.
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 1 | Containment and guard rails | Done (see [Phase 1 record](#phase-1-record)) |
+| 2 | Close exploitable bugs | Not started |
+| 3 | PQ identity and data crypto | Not started |
+| 4 | libz2z replaces libp2p | Not started |
+| 5 | Hash-based proofs replace Groth16 | Not started (the p5-stark-spike may start now that Phase 1 has landed) |
+| 6 | Simplify, document, verify | Not started |
+
+## Review findings
+
+### Critical
+
+- An SSH private key for the default relay host was committed:
+  `deploy/aws/relay/.keys/grid-relayd-1772257210.pem`, with host details in
+  `deploy/aws/relay/.state`. That host is the hardcoded `DEFAULT_RELAY_PEER` in
+  `crates/grid-net/src/config.rs`.
+- The Groth16 setup is seeded from a public constant (`SETUP_SEED` in
+  `crates/grid-proof-groth16/src/setup.rs`), so anyone can forge proofs.
+- The shape circuit enforces nothing. `crates/grid-proof-groth16/src/circuit.rs` computes the
+  Poseidon encryption outside the constraint system and only constrains a free witness to equal
+  the public hash. Schema conformance is never checked.
+- The sector protocol is unauthenticated. `KvPut`, `KvDelete` and `KvPrefixScan` skip all checks
+  and can be reached from any peer (`crates/zode/src/sector_handler.rs`).
+- The Interlink channel key is derived from a constant (`derive_test_sector_key` in
+  `crates/zode-bin/src/interlink.rs`). Signatures are checked on the Ed25519 half only.
+
+### High and medium
+
+- Cryptography is classical-only: libp2p transport and identities, Zephyr consensus signatures,
+  Ed25519-only DIDs and the hybrid zid.
+- `crates/grid-crypto/src/poseidon.rs` uses placeholder Poseidon parameters. Zephyr spend proofs
+  are skipped by default and use a toy hash.
+- RPC allows any origin and the key is optional (`crates/grid-rpc/src/server.rs`). The service
+  token key is derived from the time and the PID (`crates/grid-service/src/registry.rs`).
+- The vault keeps all Shamir shares in one file and holds the password in memory
+  (`crates/zode-bin/src/vault.rs`). The zid testkit is enabled in the shipped app.
+- ml-dsa 0.0.4 is a pre-release that predates the fix for a signing side-channel
+  (RUSTSEC-2025-0144). **Confirmed by the Phase 1 advisory scan** (see
+  [ml-dsa and RUSTSEC-2025-0144](#ml-dsa-and-rustsec-2025-0144)).
+
+## Target cryptography
+
+- Signatures: ML-DSA-87 only. Key agreement: ML-KEM-1024 only. No classical fallback.
+- Symmetric primitives: XChaCha20-Poly1305, HKDF-SHA-512 and Argon2id.
+- Proofs: Plonky3 `p3-uni-stark` with `HidingFriPcs`. It is hash-based, needs no trusted setup
+  and runs in ZK mode.
+- In-proof cipher: a Poseidon2 duplex sponge over the STARK field, using the library's
+  published constants.
+- Every signature, envelope and handshake carries an algorithm identifier.
+- Libraries: the RustCrypto `ml-kem` and `ml-dsa` crates (pure Rust), pinned to exact current
+  versions. They have not been independently audited; that is recorded residual risk.
+
+## Phases
+
+Phases run in order: P1, P2, P3, P4, P5, P6. A Phase 5 spike may start after P1; it runs as a
+separate piece of work and touches no existing code. Every phase ends with `cargo build` and
+`cargo test` passing across the workspace.
+
+### Phase 1: Containment and guard rails
+
+Goal: nothing sensitive is tracked, and CI starts watching dependencies.
+
+- **p1-containment:** remove `deploy/aws/relay/.keys/grid-relayd-1772257210.pem`,
+  `deploy/aws/relay/.state`, `deploy/aws/relay/artifacts/grid-relayd.exe` and `zode-debug.log`
+  from the tree, and extend `.gitignore` (`.zode-*/`, `.keys/`, `.state`, `*.log`). Git history
+  is not rewritten and nothing is force-pushed; the user decides that separately.
+- **p1-guardrails:** add `deny.toml` and a CI job. The advisory scan is enforced from the start.
+  A ban list for elliptic-curve crates (ed25519-dalek, x25519-dalek, curve25519-dalek, k256,
+  p256, ring and others) and libp2p crates starts as warnings and becomes an error in Phase 6.
+- Run the advisory scan once and record its findings here.
+- **User actions:** revoke the EC2 key pair, rebuild the relay host and give it a new relay
+  identity. Purge history only with the user's explicit go-ahead.
+
+### Phase 2: Close exploitable bugs
+
+No new cryptography and no wire change.
+
+- **p2-node-hardening:**
+  - Serve KV operations only to in-process services; reject them from the network and from RPC.
+  - In RPC, remove the CORS layer, always require a token (generate one if unset) and listen on
+    loopback only.
+  - Derive the service token key from the OS RNG.
+  - Add per-program storage quotas (`max_per_program_bytes` is unlimited today).
+- **p2-relay-hardening:** give the relay identity file owner-only permissions, and cap circuit
+  bytes and duration.
+
+Done when tests show that a remote peer cannot run any KV operation, that unauthenticated or
+cross-origin RPC is refused, and that a program at its quota rejects further appends.
+
+### Phase 3: PQ identity and data crypto
+
+libp2p still carries the traffic in this phase.
+
+- **p3-zid** (sibling repo `../zid`):
+  - Delete Ed25519 and X25519 from `../zid/src/keys`, `../zid/src/ops` and `../zid/src/did.rs`,
+    and remove `verify_did_ed25519` and `ed25519_signing_key`.
+  - `HybridSignature` becomes a single tagged `Signature`, and encapsulation uses ML-KEM only.
+  - A DID becomes a 32-byte fingerprint of the ML-DSA public key; the full key is published in
+    the ZID record.
+  - Zeroize seeds and keys, move the HKDF labels to v2, and make the testkit a dev-dependency
+    only.
+  - Move to an ml-dsa release containing the RUSTSEC-2025-0144 fix (>= 0.1.0-rc.3), pinned
+    exactly.
+- **p3-envelopes:**
+  - `crates/grid-crypto/src/wrap.rs` wraps keys with ML-KEM only and adds an ML-DSA signature
+    over each envelope entry, replacing the implicit sender authentication of X25519.
+  - Use constant-time comparisons and strict canonical decoding in `grid-core` and
+    `grid-crypto`.
+  - Update `crates/grid-sdk/src/sector.rs` and the program crates, and remove the Ed25519-only
+    fallback from the spec.
+- **p3-write-auth:** every append, direct or gossiped, carries an ML-DSA writer signature. Add a
+  per-program write policy in `crates/zode/src/sector_handler.rs`: owner-only for ZID, and
+  authenticated plus quota for Interlink.
+- **p3-vault:**
+  - The vault stores the root key directly, under stronger Argon2id parameters.
+  - Add a versioned header, bound as associated data.
+  - Handle the password as zeroized memory.
+  - Keep Shamir only for export and recovery.
+- **p3-interlink:** encrypted channels get a random per-channel key, wrapped to the members via
+  `KeyEnvelope`. Every channel gets full signature verification.
+- **p3-channel-modes:**
+  - Add two explicit modes: Encrypted (ciphertext under the channel key) and Public (plaintext,
+    no key).
+  - Encryption stays in the data layer (`grid-crypto`, `grid-sdk/src/sector.rs`).
+  - Programs declare which modes they allow: Interlink allows both, chosen per channel; Zephyr
+    consensus is public.
+  - The mode is bound into the sector id derivation and into the signed append. The SDK refuses
+    to send plaintext to an encrypted channel.
+  - Both modes need the writer signature. Public entries carry no shape proof; the zode checks
+    them directly against the program's field schema.
+
+Done when:
+- zid links no elliptic-curve crate.
+- An unsigned or wrongly signed append is rejected on both paths, in both modes.
+- A non-member cannot decrypt an encrypted Interlink channel.
+- Anyone can read a public one.
+
+### Phase 4: libz2z replaces libp2p
+
+The new crate is `crates/libz2z`. Its rules:
+- A module exists only if `crates/grid-net` or `crates/grid-relayd` calls it.
+- It depends on no `grid-*` crate and not on zid. Signing goes through a small `Signer` trait;
+  verification uses ml-dsa directly.
+- Payloads are opaque bytes; typed CBOR stays in `grid-net`.
+- There is no anonymous traffic: every byte is tied to a verified ML-DSA key.
+- `#![forbid(unsafe_code)]`, no proc macros, and a hard bound on every queue, cache, message and
+  peer table.
+
+Modules:
+- **identity and addr:** a node id is the 32-byte fingerprint of an ML-DSA-87 key. Addresses
+  take the form `z2z://node_id@host:port`, plus a relayed form.
+- **tcp, handshake and record:** one TCP transport, with ChaCha20-Poly1305 records, counter
+  nonces and rekeying.
+- **conn:** messages are split across fixed-size records, each tagged with a static protocol
+  number. Includes keepalive.
+- **node:** one struct with `next_event()` and connection limits.
+- **reqres:** request ids, timeouts, inbound concurrency limits and per-peer rate limits. The
+  sender is always the handshake-authenticated peer.
+- **channel:** encrypted and public channels, each with a mandatory sender proof.
+- **peers:** signed peer records, peer exchange, a bounded peer store and dial backoff. Observed
+  and listen addresses are exchanged in the handshake.
+- **relay:** the client can reserve, listen and dial via a relay. The server sits behind a cargo
+  feature and forwards end-to-end encrypted records under byte and time limits.
+
+Not built: QUIC, WebSocket, WebRTC, DHT, mDNS, AutoNAT, hole punching, UPnP, GossipSub mesh and
+scoring, protocol negotiation, and generic behaviour composition.
+
+Channels:
+- A channel has a name and a mode, and its id is a hash of both. libz2z never encrypts channel
+  content.
+- Every message is a signed envelope: suite id, channel id, mode, sender node id, timestamp,
+  body, and an ML-DSA-87 signature over all of it.
+- The envelope carries the sender's 32-byte id. The delivering peer supplies the full key once
+  per connection, and it is kept in a bounded cache. There is no unsigned publish or forward.
+- Checks on receive, in order. Any failure drops the message and counts against the peer.
+  1. Size, channel, mode, duplicate and freshness.
+  2. Per-connection budget.
+  3. Sender signature.
+  4. Per-sender budget.
+  5. Caller policy hook.
+  6. Deliver, and forward with a bounded fan-out to subscribers.
+- Replay protection is a freshness window plus a duplicate cache that outlives the window.
+- Strikes past a threshold disconnect the peer and temporarily ban its node id and address.
+
+API shape: `Node::start(config, signer).await?`, `node.dial(addr)?`,
+`Channel::encrypted(name)` / `Channel::public(name)`, `subscribe`, `publish`,
+`request(peer, PROTO_SECTOR, bytes)`, `respond(channel, bytes)` and `next_event().await`. It is
+sized to the 13 `NetworkService` methods used today.
+
+- **p4-z2z-spec:** write `docs/spec/v0.3.0/libz2z.md` before any code. The handshake:
+  1. I to R: Hello (suite id, nonce, ephemeral ML-KEM-1024 key).
+  2. R to I: KEM ciphertext and nonce.
+  3. R to I: the encrypted node ML-DSA-87 key and a transcript signature.
+  4. I to R: the same.
+  5. Session keys come from HKDF over the shared secret and the transcript hash.
+  6. ChaCha20-Poly1305 frames with counter nonces follow.
+- **p4-z2z-core:** scaffold with identity, addr, tcp, handshake and record.
+  - The dialer checks the responder's fingerprint against the address.
+  - Inbound handshakes get a per-address rate limit, a short deadline and a cap on pending
+    handshakes.
+  - Known-answer and tamper tests.
+- **p4-z2z-node:** conn, node and reqres, with in-process multi-node tests.
+- **p4-z2z-channels:** tests that unsigned, forged, stale or replayed messages are neither
+  delivered nor forwarded, and that a flooding peer is cut off.
+- **p4-z2z-peers-relay:** the dial filtering and backoff rules from
+  `crates/grid-net/src/service.rs` and `crates/grid-net/src/addr.rs` move here.
+- **p4-grid-net-adapter:**
+  - grid-net keeps `NetworkService` and `NetworkEvent` as a thin layer that encodes
+    `SectorRequest`, `SectorResponse` and `DirectMessage`. The `Zx` display prefix stays.
+  - Program topics become channels, following each program's declared modes.
+    `NetworkEvent::GossipMessage` carries a mandatory verified sender instead of
+    `Option<ZodeId>`.
+  - The sector handler's write policy and proof checks run in the channel policy hook
+    (`crates/zode/src/gossip.rs`).
+  - Remove libp2p from the workspace and replace `Multiaddr` and `Keypair` in zode, zode-bin,
+    zode-cli, grid-sdk and the orchestrator. Port `crates/grid-net/tests/connectivity.rs`.
+- **p4-node-identity:** a machine ML-DSA key replaces the libp2p keypair in the vault and in
+  `NodeIdentity`. Zephyr proposals, votes and certificates are signed with it, domain-separated.
+  This must land together with the transport.
+- **p4-relayd:** `crates/grid-relayd/src/main.rs` becomes a thin binary over the libz2z relay
+  server. Peers handshake through the relay, so it sees only ciphertext. Update the deploy
+  scripts.
+
+Done when:
+- libp2p, ed25519-dalek, x25519-dalek, snow, rustls and ring are gone from `Cargo.lock`.
+- libz2z builds and passes its tests with no `grid-*` or zid dependency.
+- Two nodes sync a sector directly and via the relay, on both encrypted and public channels.
+- Handshake tamper tests fail closed.
+- Channel messages with an invalid signature are never delivered or forwarded.
+
+### Phase 5: Hash-based proofs replace Groth16
+
+- **p5-stark-spike** (separate piece of work, after P1): confirm the ZK configuration, choose the
+  field and FRI parameters for at least 128-bit security, and measure proof size and proving time
+  for the 1 KB and 4 KB buckets.
+- **p5-shape-a:**
+  - A new `grid-proof-stark` crate replaces `crates/grid-proof-groth16`. There is no setup, so the
+    key files and `ensure_keys` in `crates/zode/src/zode.rs` go away.
+  - Shape proofs are for encrypted channels only. The constraints enforce that:
+    - the ciphertext is the Poseidon2 encryption of the plaintext;
+    - its hash matches the public value;
+    - the program and sector ids are bound as public inputs;
+    - the padding is well formed.
+  - The same change deletes the BN254 Poseidon module and the arkworks dependencies.
+  - Raise the proof and message size limits in `crates/grid-core/src/sector_protocol.rs` and in
+    libz2z to match the measured sizes.
+- **p5-shape-b:** schema conformance of the plaintext fields. This milestone carries the most
+  design uncertainty.
+- **p5-zephyr-spend:** the spend proof moves to the same backend, with real Poseidon2
+  commitments, nullifiers and range checks. Verification is on by default; the skip switch is
+  for tests only.
+
+Done when:
+- No `ark-*` crate remains in `Cargo.lock`.
+- Proofs for the wrong key, the wrong sector or malformed padding are rejected.
+- A Zephyr transaction without a valid proof never enters a block.
+
+### Phase 6: Simplify, document, verify
+
+- **p6-cleanup:** delete the WASM host stubs in `crates/grid-service/src`, the placeholder
+  `grid-programs-zfs` crate, and the dependencies `cargo machete` reports as unused. Review the
+  non-migration advisory ignores in `deny.toml`.
+- **p6-docs:** update `README.md`, `docs/grid-protocol.md`, the specs and the whitepaper to match
+  the code.
+- **p6-gates:**
+  - The ban list becomes a hard CI failure (drop `-W banned`), and `cargo tree` confirms that no
+    elliptic-curve crate is linked.
+  - Fuzz the libz2z handshake, record, message and channel envelope decoders, and the grid-net
+    CBOR decoders.
+  - Add negative proof tests and authorization tests for every request type.
+  - Add a multi-node flood test: honest traffic gets through while one peer floods valid and
+    invalid messages.
+- **p6-review:** assemble the specs, the threat model and the test evidence for an independent
+  review of libz2z and the proof statements.
+
+Done when CI fails on any banned crate, `cargo machete` is clean and the review package is
+assembled.
+
+## Choices made
+
+- ML-KEM-1024 and ML-DSA-87.
+- Fingerprint DIDs instead of `did:key`.
+- The relay is kept, as a minimal forwarder.
+- Bootstrap plus peer exchange instead of a DHT.
+- Flood gossip instead of GossipSub.
+- libz2z lives in this workspace at `crates/libz2z`, with no GRID dependencies.
+- grid-net is kept as a thin typed adapter.
+- The channel sender proof is separate from the GRID writer signature. That makes two ML-DSA-87
+  signatures per append, about 9 KB.
+- The channel mode is chosen per Interlink channel or per program, and is immutable.
+- Shape proofs arrive in two milestones.
+- Clean break at v0.3.0: no migration, and zid loses zero-id compatibility.
+
+## Risks
+
+- libz2z is new, unreviewed protocol code and needs an outside review.
+- The library may grow; the rule that a module exists only if it is called limits this.
+- Identities are free. Only per-connection limits apply; write grants or proof of work are the
+  next step.
+- Each message carries a 4.6 KB signature, and each hop costs one ML-DSA verification.
+- The freshness window assumes clocks agree to within minutes.
+- STARK proofs are tens to hundreds of KB, against 128 bytes for Groth16.
+- Without QUIC or a DHT, the network leans more on bootstrap nodes and relays.
+- Groth16 proofs stay forgeable between P2 and P5. Write authentication from P3 protects stored
+  data in that window.
+
+## Phase 1 record
+
+### What landed
+
+- The relay SSH key, the relay deploy state, the prebuilt `grid-relayd.exe` and `zode-debug.log`
+  are no longer tracked. `git ls-files` lists no keys, state files, binaries or logs.
+- `.gitignore` ignores `.zode-*/`, `*.pem`, `*.key`, `*.log`, `.env`, `.keys/`, `.state` and
+  `deploy/**/artifacts/`.
+- `deploy/aws/relay/02-create-security-group.sh` requires `SSH_INGRESS_CIDR` when it creates the
+  security group, and refuses to open SSH to `0.0.0.0/0` or `::/0`. Documented in
+  `deploy/aws/relay/00-env.example` and `deploy/aws/relay/README.md`.
+- `deny.toml` holds the advisory policy, the source policy and the ban list (elliptic-curve, RSA,
+  TLS, Noise, QUIC, arkworks pairing crates and libp2p).
+- `.github/workflows/supply-chain.yml` runs on every push to master, on every pull request and
+  daily:
+  - `cargo deny check advisories` (enforced).
+  - `cargo deny check sources` (enforced).
+  - `cargo deny check bans -W banned` (reported only).
+- `Cargo.lock` was refreshed with semver-compatible updates that clear 31 advisories (see below).
+  No `Cargo.toml` changed.
+
+### User actions (not done by agents)
+
+- **Rotate the relay credentials.** The committed key is still in git history and must be treated
+  as compromised. Revoke the EC2 key pair `grid-relayd-1772257210`, rebuild the relay host, and
+  give it a new relay identity (which changes `DEFAULT_RELAY_PEER` in
+  `crates/grid-net/src/config.rs`).
+- **History purge.** Rewriting history to drop the key, binary and log, and force-pushing the
+  result, happens only with the user's explicit go-ahead. Rotation is what makes the key
+  harmless; a purge only reduces exposure.
+
+### Decisions
+
+- **Enforce advisories now, with a reasoned ignore list.** Enforcing the scan as found would fail
+  CI from the first run. Every advisory with a semver-compatible fix was fixed in `Cargo.lock`.
+  The rest are listed in `[advisories] ignore`, each with its reason and the phase that removes
+  the crate. Any new advisory fails CI. Delete an ignore entry as soon as its crate leaves the
+  lockfile; cargo-deny warns about unused entries.
+- **Ban list as warnings until Phase 6.** It runs as `cargo deny check bans -W banned`. Phase 6
+  drops the flag. The list also names arkworks pairing crates, RSA, TLS stacks, Noise and QUIC,
+  which the migration removes too.
+- **zid in CI.** The workspace depends on the sibling repo by path (`../zid`), so CI checks out
+  `cypher-asi/zid` (default branch) next to `the-grid`. CI does not pass `--locked`: a new zid
+  commit can change the lockfile and should not break the daily run.
+- **No history rewrite and no key rotation** (see the user actions above).
+- **One commit from the user's checkout reused.** The commit removing the four files was first
+  made locally in the user's checkout, together with the security-group change. It was
+  cherry-picked as-is, so the user's local copy is dropped as already applied when they rebase.
+
+### First advisory scan
+
+The scan ran on 2026-12-05 with cargo-deny 0.20.2 and the RustSec database of that day, against
+`Cargo.lock` as on master (resolved with zid at `346a9f4`).
+
+It reported 45 advisories (34 vulnerabilities, 3 unsound, 8 unmaintained) and 3 yanked crates.
+After the lockfile update, `cargo deny check advisories` passes, with the remaining 14 advisories
+and 1 yanked crate ignored explicitly. pin-project-lite 0.2.17, reported yanked after the
+re-resolve, was updated as well.
+
+Fixed by semver-compatible lockfile updates:
+
+| Crate | From | To | Advisories |
+| --- | --- | --- | --- |
+| anyhow | 1.0.102 | 1.0.105 | RUSTSEC-2026-0190 (unsound) |
+| crossbeam-epoch | 0.9.18 | 0.9.21 | RUSTSEC-2026-0204 |
+| libp2p-gossipsub | 0.49.2 | 0.49.5 | RUSTSEC-2026-0535, -0536, -0537 |
+| libp2p-quic | 0.13.0 | 0.13.1 | RUSTSEC-2026-0525 |
+| libz-sys | 1.1.24 | 1.1.33 | RUSTSEC-2026-0418 |
+| quinn-proto | 0.11.13 | 0.11.19 | RUSTSEC-2026-0037, -0185, -0338, -0339, -0340, -0342, -0523, -0524 |
+| quinn-udp | 0.5.14 | 0.5.16 | RUSTSEC-2026-0538 |
+| rand | 0.8.5 | 0.8.8 | RUSTSEC-2026-0097 (unsound) |
+| rustls | 0.23.37 | 0.23.48 | RUSTSEC-2026-0285, -0346, -0348, -0349 |
+| rustls-webpki | 0.103.9 | 0.103.17 | RUSTSEC-2026-0049, -0098, -0099, -0104, -0382 |
+| snow | 0.9.6 | 0.9.7 | RUSTSEC-2026-0626 |
+| tokio | 1.49.0 | 1.54.1 | RUSTSEC-2026-0386 (unsound) |
+| url | 2.5.8 | 2.5.9 | RUSTSEC-2026-0592 |
+| webbrowser | 1.1.0 | 1.2.8 | RUSTSEC-2026-0257 |
+| zstd-sys | 2.0.16 | 2.2.0 | RUSTSEC-2026-0410 |
+| async-executor | 1.14.0 | 1.14.1 | yanked |
+| clipboard-win | 5.4.1 | 5.5.0 | yanked |
+| pin-project-lite | 0.2.17 | 0.2.19 | yanked |
+
+Ignored, with the change that removes each one:
+
+| Advisory | Crate | Kind | Reaches us via | Removed by |
+| --- | --- | --- | --- | --- |
+| RUSTSEC-2025-0144 | ml-dsa 0.0.4 | vulnerability | zid | Phase 3, p3-zid |
+| RUSTSEC-2026-0620 | curve25519-dalek 4.1.3 | vulnerability (AVX-512 backend) | ed25519-dalek (zid, Zephyr), libp2p-identity | Phases 3-4 |
+| RUSTSEC-2026-0534 | libp2p-gossipsub 0.49.5 | vulnerability (fix only in 0.50) | libp2p | Phase 4 |
+| RUSTSEC-2026-0105 | core2 0.4.0 | unmaintained and yanked | multihash, libp2p-core | Phase 4 |
+| RUSTSEC-2024-0388 | derivative 2.2.0 | unmaintained (proc macro) | arkworks | Phase 5 |
+| RUSTSEC-2024-0436 | paste 1.0.15 | unmaintained (proc macro) | arkworks | Phase 5 |
+| RUSTSEC-2025-0055 | tracing-subscriber 0.2.25 | vulnerability | ark-relations | Phase 5 |
+| RUSTSEC-2026-0441 | pin-utils 0.1.0 | unmaintained | hyper, axum | Reviewed in p6-cleanup |
+| RUSTSEC-2026-0194, -0195 | quick-xml 0.38.4 | vulnerability | wayland-scanner (build-time proc macro, bundled XML) | Reviewed in p6-cleanup |
+| RUSTSEC-2026-0192 | ttf-parser 0.25.1 | unmaintained | egui, winit (desktop app) | Reviewed in p6-cleanup |
+| RUSTSEC-2026-0370, -0371, -0372 | zvariant, zbus_names, zvariant_derive | unmaintained | accesskit, atspi (desktop app) | Reviewed in p6-cleanup |
+
+The ban check currently reports 42 banned crates still linked. The arkworks crates come in
+through Groth16 and the BN254 Poseidon module. curve25519-dalek, ed25519 and ed25519-dalek come
+in through zid, Zephyr and libp2p-identity. x25519-dalek comes in through zid and libp2p-noise. The libp2p stack,
+multiaddr, multihash and yamux come in through grid-net. QUIC and TLS (quinn, rustls,
+rustls-webpki, rcgen, x509-parser and ring) and snow come in through libp2p.
+
+### ml-dsa and RUSTSEC-2025-0144
+
+**ml-dsa 0.0.4 is affected.** RUSTSEC-2025-0144 is a timing side-channel in the Decompose step
+that ML-DSA signing uses to generate the signature hints. The integer division is not constant
+time. The fix replaces it with a constant-time Barrett reduction and ships in ml-dsa
+0.1.0-rc.3 (RustCrypto/signatures#1144).
+
+- **Exposure:** ml-dsa reaches the GRID only through zid. Only signing is affected, which means
+  zid identity and machine keys signing on shared hardware are exposed to a local or co-resident
+  attacker who can time many signatures. Verification is not affected.
+- **Why it is not fixed now:** `cargo update` cannot fix it, because 0.0.x to 0.1.0-rc.x is a
+  breaking pre-1.0 bump with API changes in zid.
+- **Plan:** fix it in p3-zid, which pins ml-dsa (and ml-kem) to exact versions at or above the
+  fixed release. Until then it is accepted residual risk, ignored explicitly in `deny.toml`
+  under RUSTSEC-2025-0144.
+- **ml-kem 0.2.3** has no advisory at the time of the scan.
