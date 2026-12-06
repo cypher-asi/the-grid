@@ -51,11 +51,25 @@ impl ZoneTaskState {
                 // #region agent log
                 {
                     use std::io::Write;
-                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("debug-6fcc0e.log") {
-                        let _ = writeln!(f, r#"{{"sessionId":"6fcc0e","hypothesisId":"F","location":"zone_handlers.rs:stale_height","message":"proposal dropped stale height","data":{{"zone_id":{},"proposal_height":{},"local_height":{},"local_round":{},"proposal_block":"{}","proposer":"{}"}},"timestamp":{}}}"#,
-                            self.zone_id, proposal.header.height, eng.height(), eng.round(),
-                            hex::encode(&proposal.block_hash[..8]), hex::encode(&proposal.header.proposer_id[..8]),
-                            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+                    if let Ok(mut f) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open("debug-6fcc0e.log")
+                    {
+                        let _ = writeln!(
+                            f,
+                            r#"{{"sessionId":"6fcc0e","hypothesisId":"F","location":"zone_handlers.rs:stale_height","message":"proposal dropped stale height","data":{{"zone_id":{},"proposal_height":{},"local_height":{},"local_round":{},"proposal_block":"{}","proposer":"{}"}},"timestamp":{}}}"#,
+                            self.zone_id,
+                            proposal.header.height,
+                            eng.height(),
+                            eng.round(),
+                            hex::encode(&proposal.block_hash[..8]),
+                            hex::encode(&proposal.header.proposer_id[..8]),
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_millis()
+                        );
                     }
                 }
                 // #endregion
@@ -83,7 +97,9 @@ impl ZoneTaskState {
             self.zone_id,
             &proposal,
         );
-        let Some(ref mut eng) = self.engine else { return };
+        let Some(ref mut eng) = self.engine else {
+            return;
+        };
         let identity = &self.identity;
         if let Some(action) = eng.vote_on_proposal(&proposal, |data| identity.sign(data)) {
             eng.reset_timeout();
@@ -105,14 +121,31 @@ impl ZoneTaskState {
             // #region agent log
             {
                 use std::io::Write;
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("debug-6fcc0e.log") {
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open("debug-6fcc0e.log")
+                {
                     let parent_match = proposal.header.parent_hash == *eng.parent_hash();
-                    let _ = writeln!(f, r#"{{"sessionId":"6fcc0e","hypothesisId":"G","location":"zone_handlers.rs:proposal_rejected","message":"proposal rejected by engine","data":{{"zone_id":{},"proposal_height":{},"local_height":{},"local_round":{},"proposal_parent":"{}","local_parent":"{}","parent_match":{},"proposal_seen":{},"proposal_epoch":{},"local_epoch":{},"proposer":"{}"}},"timestamp":{}}}"#,
-                        self.zone_id, proposal.header.height, eng.height(), eng.round(),
-                        hex::encode(&proposal.header.parent_hash[..8]), eng.parent_hash_hex(),
-                        parent_match, eng.proposal_seen(), proposal.header.epoch, eng.epoch(),
+                    let _ = writeln!(
+                        f,
+                        r#"{{"sessionId":"6fcc0e","hypothesisId":"G","location":"zone_handlers.rs:proposal_rejected","message":"proposal rejected by engine","data":{{"zone_id":{},"proposal_height":{},"local_height":{},"local_round":{},"proposal_parent":"{}","local_parent":"{}","parent_match":{},"proposal_seen":{},"proposal_epoch":{},"local_epoch":{},"proposer":"{}"}},"timestamp":{}}}"#,
+                        self.zone_id,
+                        proposal.header.height,
+                        eng.height(),
+                        eng.round(),
+                        hex::encode(&proposal.header.parent_hash[..8]),
+                        eng.parent_hash_hex(),
+                        parent_match,
+                        eng.proposal_seen(),
+                        proposal.header.epoch,
+                        eng.epoch(),
                         hex::encode(&proposal.header.proposer_id[..8]),
-                        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis()
+                    );
                 }
             }
             // #endregion
@@ -120,7 +153,9 @@ impl ZoneTaskState {
     }
 
     fn handle_vote(&mut self, vote: grid_programs_zephyr::BlockVote) {
-        let Some(ref mut eng) = self.engine else { return };
+        let Some(ref mut eng) = self.engine else {
+            return;
+        };
         if let Some(action) = eng.receive_vote(vote) {
             if let ConsensusAction::BroadcastCertificate(ref cert) = action {
                 persist_nullifiers_inline(
@@ -160,11 +195,19 @@ impl ZoneTaskState {
     pub(crate) fn handle_global_batch(&mut self, batch: Vec<ZephyrGlobalMessage>) {
         for gmsg in batch {
             match gmsg {
-                ZephyrGlobalMessage::Certificate { cert, tx_nullifiers, nullifiers } => {
+                ZephyrGlobalMessage::Certificate {
+                    cert,
+                    tx_nullifiers,
+                    nullifiers,
+                } => {
                     self.handle_certificate(cert, tx_nullifiers, nullifiers);
                 }
                 ZephyrGlobalMessage::EpochAnnounce(ann) => {
-                    debug!(zone_id = self.zone_id, epoch = ann.epoch, "received epoch announcement");
+                    debug!(
+                        zone_id = self.zone_id,
+                        epoch = ann.epoch,
+                        "received epoch announcement"
+                    );
                 }
             }
         }
@@ -182,9 +225,7 @@ impl ZoneTaskState {
                 .or_insert_with(|| (cert.zone_id, tx_nullifiers));
         }
 
-        if !nullifiers.is_empty()
-            && !self.block_nullifiers.contains_key(&cert.block_hash)
-        {
+        if !nullifiers.is_empty() && !self.block_nullifiers.contains_key(&cert.block_hash) {
             self.block_nullifiers
                 .insert(cert.block_hash, (cert.zone_id, nullifiers));
         }
@@ -206,12 +247,29 @@ impl ZoneTaskState {
                 // #region agent log
                 {
                     use std::io::Write;
-                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("debug-6fcc0e.log") {
-                        let nullifier_count = self.block_nullifiers.get(&cert.block_hash).map(|(_, n)| n.len()).unwrap_or(0);
-                        let _ = writeln!(f, r#"{{"sessionId":"6fcc0e","hypothesisId":"B","location":"zone_handlers.rs:apply_cert","message":"certificate applied","data":{{"zone_id":{},"cert_block":"{}","nullifiers_persisted":{},"nullifier_set_len_before":{},"height":{}}},"timestamp":{}}}"#,
-                            self.zone_id, hex::encode(&cert.block_hash[..8]), nullifier_count,
-                            self.nullifier_set.len(), eng.height(),
-                            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+                    if let Ok(mut f) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open("debug-6fcc0e.log")
+                    {
+                        let nullifier_count = self
+                            .block_nullifiers
+                            .get(&cert.block_hash)
+                            .map(|(_, n)| n.len())
+                            .unwrap_or(0);
+                        let _ = writeln!(
+                            f,
+                            r#"{{"sessionId":"6fcc0e","hypothesisId":"B","location":"zone_handlers.rs:apply_cert","message":"certificate applied","data":{{"zone_id":{},"cert_block":"{}","nullifiers_persisted":{},"nullifier_set_len_before":{},"height":{}}},"timestamp":{}}}"#,
+                            self.zone_id,
+                            hex::encode(&cert.block_hash[..8]),
+                            nullifier_count,
+                            self.nullifier_set.len(),
+                            eng.height(),
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_millis()
+                        );
                     }
                 }
                 // #endregion
@@ -268,14 +326,31 @@ impl ZoneTaskState {
                 // #region agent log
                 {
                     use std::io::Write;
-                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("debug-6fcc0e.log") {
-                        let cert_nullifier_count = self.block_nullifiers.get(&cert.block_hash).map(|(_, n)| n.len()).unwrap_or(0);
-                        let _ = writeln!(f, r#"{{"sessionId":"6fcc0e","hypothesisId":"B","location":"zone_handlers.rs:buffer_cert","message":"cert buffered out-of-order","data":{{"zone_id":{},"cert_block":"{}","cert_parent":"{}","local_parent":"{}","buffered":{},"nullifier_set_len":{},"cert_nullifiers":{}}},"timestamp":{}}}"#,
-                            self.zone_id, hex::encode(&cert.block_hash[..8]),
-                            hex::encode(&cert.parent_hash[..8]), eng.parent_hash_hex(),
-                            self.pending_certs.len(), self.nullifier_set.len(),
+                    if let Ok(mut f) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open("debug-6fcc0e.log")
+                    {
+                        let cert_nullifier_count = self
+                            .block_nullifiers
+                            .get(&cert.block_hash)
+                            .map(|(_, n)| n.len())
+                            .unwrap_or(0);
+                        let _ = writeln!(
+                            f,
+                            r#"{{"sessionId":"6fcc0e","hypothesisId":"B","location":"zone_handlers.rs:buffer_cert","message":"cert buffered out-of-order","data":{{"zone_id":{},"cert_block":"{}","cert_parent":"{}","local_parent":"{}","buffered":{},"nullifier_set_len":{},"cert_nullifiers":{}}},"timestamp":{}}}"#,
+                            self.zone_id,
+                            hex::encode(&cert.block_hash[..8]),
+                            hex::encode(&cert.parent_hash[..8]),
+                            eng.parent_hash_hex(),
+                            self.pending_certs.len(),
+                            self.nullifier_set.len(),
                             cert_nullifier_count,
-                            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_millis()
+                        );
                     }
                 }
                 // #endregion
@@ -334,7 +409,9 @@ impl ZoneTaskState {
             return;
         }
 
-        let Some(ref mut eng) = self.engine else { return };
+        let Some(ref mut eng) = self.engine else {
+            return;
+        };
         if proposal.header.parent_hash != *eng.parent_hash() {
             self.last_buffered_proposal = Some(proposal);
             return;
@@ -379,8 +456,7 @@ impl ZoneTaskState {
                     .iter()
                     .map(|b| {
                         use ark_serialize::CanonicalDeserialize;
-                        ark_bn254::Fr::deserialize_compressed(&b[..])
-                            .map_err(|_| ())
+                        ark_bn254::Fr::deserialize_compressed(&b[..]).map_err(|_| ())
                     })
                     .collect();
                 let Ok(signals) = signals else {
@@ -412,13 +488,28 @@ impl ZoneTaskState {
                     // #region agent log
                     {
                         use std::io::Write;
-                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("debug-6fcc0e.log") {
+                        if let Ok(mut f) = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open("debug-6fcc0e.log")
+                        {
                             let proposer = hex::encode(&proposal.header.proposer_id[..8]);
-                            let _ = writeln!(f, r#"{{"sessionId":"6fcc0e","hypothesisId":"D","location":"zone_handlers.rs:stale_nullifier","message":"proposal contains stale nullifiers (accepted)","data":{{"zone_id":{},"block_hash":"{}","first_stale_tx":{},"nullifier":"{}","nullifier_set_len":{},"proposer":"{}","height":{},"total_txs":{}}},"timestamp":{}}}"#,
-                                self.zone_id, hex::encode(&proposal.block_hash[..8]), i,
-                                hex::encode(&tx.nullifier.0[..8]), self.nullifier_set.len(),
-                                proposer, proposal.header.height, proposal.transactions.len(),
-                                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+                            let _ = writeln!(
+                                f,
+                                r#"{{"sessionId":"6fcc0e","hypothesisId":"D","location":"zone_handlers.rs:stale_nullifier","message":"proposal contains stale nullifiers (accepted)","data":{{"zone_id":{},"block_hash":"{}","first_stale_tx":{},"nullifier":"{}","nullifier_set_len":{},"proposer":"{}","height":{},"total_txs":{}}},"timestamp":{}}}"#,
+                                self.zone_id,
+                                hex::encode(&proposal.block_hash[..8]),
+                                i,
+                                hex::encode(&tx.nullifier.0[..8]),
+                                self.nullifier_set.len(),
+                                proposer,
+                                proposal.header.height,
+                                proposal.transactions.len(),
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap_or_default()
+                                    .as_millis()
+                            );
                         }
                     }
                     // #endregion
@@ -464,7 +555,9 @@ impl ZoneTaskState {
             &self.block_nullifiers,
         );
         if let ConsensusAction::BroadcastVote(vote) = action {
-            let Some(ref mut eng) = self.engine else { return };
+            let Some(ref mut eng) = self.engine else {
+                return;
+            };
             if let Some(cert_action) = eng.receive_vote(vote) {
                 if let ConsensusAction::BroadcastCertificate(ref cert) = cert_action {
                     persist_nullifiers_inline(

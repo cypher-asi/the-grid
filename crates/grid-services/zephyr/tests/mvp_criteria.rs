@@ -308,9 +308,7 @@ fn criterion_4_rotation_continuity() {
             voter_id: voter.validator_id,
             signature: voter_key.sign(&block_e0.block_hash).to_bytes().to_vec(),
         };
-        if let Some(ConsensusAction::BroadcastCertificate(cert)) =
-            consensus_e0.receive_vote(vote)
-        {
+        if let Some(ConsensusAction::BroadcastCertificate(cert)) = consensus_e0.receive_vote(vote) {
             zone_heads.set(test_zone, cert.block_hash);
         }
     }
@@ -358,10 +356,8 @@ fn criterion_4_rotation_continuity() {
         config,
         1,
     );
-    let vote_action = voter_e1.vote_on_proposal(
-        &block_e1,
-        make_sign_fn(find_key(&keys, &voter_id_e1)),
-    );
+    let vote_action =
+        voter_e1.vote_on_proposal(&block_e1, make_sign_fn(find_key(&keys, &voter_id_e1)));
     assert!(
         vote_action.is_some(),
         "validator with correct parent_hash should accept the proposal"

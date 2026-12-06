@@ -17,7 +17,9 @@ use crossterm::terminal::{
 use grid_core::ProgramId;
 use ratatui::prelude::CrosstermBackend;
 use ratatui::Terminal;
-use zode::{DefaultProgramsConfig, RpcConfig, Zode, ZodeConfig};
+use zode::{
+    validate_bind_addr, DefaultProgramsConfig, RpcConfig, SectorLimitsConfig, Zode, ZodeConfig,
+};
 
 use crate::app::{App, Screen};
 
@@ -77,13 +79,20 @@ struct Cli {
     #[arg(long)]
     rpc: bool,
 
-    /// RPC server bind address (requires --rpc).
+    /// RPC server bind address (requires --rpc). Must be a loopback address.
     #[arg(long, default_value = "127.0.0.1:4690")]
     rpc_bind: String,
 
-    /// API key for RPC authentication (requires --rpc). Omit for open access.
+    /// API key for RPC authentication (requires --rpc), at least 16
+    /// characters. Omit to generate a random token, written to
+    /// `<data-dir>/rpc.token`.
     #[arg(long)]
     rpc_api_key: Option<String>,
+
+    /// Maximum bytes of sector entries stored per program (default 1 GiB).
+    /// 0 disables the quota.
+    #[arg(long)]
+    max_program_bytes: Option<u64>,
 }
 
 #[tokio::main]
@@ -170,6 +179,7 @@ fn build_config(cli: &Cli) -> Result<ZodeConfig> {
 
     let rpc = if cli.rpc {
         let bind_addr = cli.rpc_bind.parse().context("invalid --rpc-bind address")?;
+        validate_bind_addr(bind_addr).context("invalid --rpc-bind address")?;
         RpcConfig {
             enabled: true,
             bind_addr,
@@ -186,13 +196,25 @@ fn build_config(cli: &Cli) -> Result<ZodeConfig> {
             interlink: !cli.no_interlink,
         },
         topics,
-        sector_limits: Default::default(),
+        sector_limits: sector_limits(cli.max_program_bytes),
         sector_filter: Default::default(),
         network,
         rpc,
         services: Default::default(),
         service_configs: Default::default(),
     })
+}
+
+fn sector_limits(max_program_bytes: Option<u64>) -> SectorLimitsConfig {
+    let defaults = SectorLimitsConfig::default();
+    SectorLimitsConfig {
+        max_per_program_bytes: match max_program_bytes {
+            Some(0) => None,
+            Some(max) => Some(max),
+            None => defaults.max_per_program_bytes,
+        },
+        ..defaults
+    }
 }
 
 async fn run_tui(zode: &Zode) -> Result<()> {

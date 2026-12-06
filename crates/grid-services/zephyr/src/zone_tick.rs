@@ -5,10 +5,10 @@ use tracing::{debug, info, warn};
 
 use crate::committee::sample_committee;
 use crate::consensus::ConsensusAction;
+use crate::consensus::ZoneConsensus;
 use crate::publishing::{
     apply_certificate_locally, cache_block_txs, cleanup_mempool_after_cert, publish_action,
 };
-use crate::consensus::ZoneConsensus;
 use crate::zone_task::ZoneTaskState;
 
 impl ZoneTaskState {
@@ -96,9 +96,16 @@ impl ZoneTaskState {
             );
             drop(em);
             if !was_assigned {
-                let _ = self.topic_tx.try_send(TopicCommand::Subscribe(self.zone_topic.clone()));
-                let _ = self.topic_tx.try_send(TopicCommand::Subscribe(self.consensus_topic.clone()));
-                info!(zone_id = self.zone_id, "epoch transition: gained zone, subscribed to topics");
+                let _ = self
+                    .topic_tx
+                    .try_send(TopicCommand::Subscribe(self.zone_topic.clone()));
+                let _ = self
+                    .topic_tx
+                    .try_send(TopicCommand::Subscribe(self.consensus_topic.clone()));
+                info!(
+                    zone_id = self.zone_id,
+                    "epoch transition: gained zone, subscribed to topics"
+                );
             }
             if let Some(ref mut eng) = self.engine {
                 if eng.consecutive_timeouts() >= 2 {
@@ -134,9 +141,16 @@ impl ZoneTaskState {
         } else {
             drop(em);
             if was_assigned {
-                let _ = self.topic_tx.try_send(TopicCommand::Unsubscribe(self.zone_topic.clone()));
-                let _ = self.topic_tx.try_send(TopicCommand::Unsubscribe(self.consensus_topic.clone()));
-                info!(zone_id = self.zone_id, "epoch transition: lost zone, unsubscribed from topics");
+                let _ = self
+                    .topic_tx
+                    .try_send(TopicCommand::Unsubscribe(self.zone_topic.clone()));
+                let _ = self
+                    .topic_tx
+                    .try_send(TopicCommand::Unsubscribe(self.consensus_topic.clone()));
+                info!(
+                    zone_id = self.zone_id,
+                    "epoch transition: lost zone, unsubscribed from topics"
+                );
                 self.engine = None;
                 self.mempool.remove_zone(self.zone_id);
                 self.pending_certs.clear();
@@ -170,12 +184,29 @@ impl ZoneTaskState {
         // #region agent log
         {
             use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("debug-6fcc0e.log") {
-                let _ = writeln!(f, r#"{{"sessionId":"6fcc0e","hypothesisId":"H","location":"zone_tick.rs:timeout","message":"round timed out","data":{{"zone_id":{},"round":{},"height":{},"proposal_seen":{},"is_leader":{},"votes_for_pending":{},"vote_blocks":{},"max_votes":{},"consecutive_timeouts":{},"parent_hash":"{}"}},"timestamp":{}}}"#,
-                    self.zone_id, eng.round(), eng.height(), eng.proposal_seen(), eng.is_leader(),
-                    eng.vote_count_for_pending(), vote_blocks, max_votes, eng.consecutive_timeouts(),
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open("debug-6fcc0e.log")
+            {
+                let _ = writeln!(
+                    f,
+                    r#"{{"sessionId":"6fcc0e","hypothesisId":"H","location":"zone_tick.rs:timeout","message":"round timed out","data":{{"zone_id":{},"round":{},"height":{},"proposal_seen":{},"is_leader":{},"votes_for_pending":{},"vote_blocks":{},"max_votes":{},"consecutive_timeouts":{},"parent_hash":"{}"}},"timestamp":{}}}"#,
+                    self.zone_id,
+                    eng.round(),
+                    eng.height(),
+                    eng.proposal_seen(),
+                    eng.is_leader(),
+                    eng.vote_count_for_pending(),
+                    vote_blocks,
+                    max_votes,
+                    eng.consecutive_timeouts(),
                     eng.parent_hash_hex(),
-                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis()
+                );
             }
         }
         // #endregion
@@ -238,7 +269,10 @@ impl ZoneTaskState {
                 &mut self.block_nullifiers,
                 &mut self.deferred_cleanups,
             );
-            debug!(zone_id = self.zone_id, "periodic drain: applied buffered certificate");
+            debug!(
+                zone_id = self.zone_id,
+                "periodic drain: applied buffered certificate"
+            );
         }
         if !applied.is_empty() {
             self.retry_buffered_proposal();
@@ -254,8 +288,7 @@ impl ZoneTaskState {
         if purged > 0 {
             debug!(
                 zone_id = self.zone_id,
-                purged,
-                "purged spent nullifiers from mempool"
+                purged, "purged spent nullifiers from mempool"
             );
         }
     }
@@ -300,14 +333,32 @@ impl ZoneTaskState {
             // #region agent log
             {
                 use std::io::Write;
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("debug-6fcc0e.log") {
-                    let pending_nulls: Vec<String> = eng.pending_proposal_transactions()
-                        .map(|txs| txs.iter().take(3).map(|tx| hex::encode(&tx.nullifier.0[..8])).collect())
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open("debug-6fcc0e.log")
+                {
+                    let pending_nulls: Vec<String> = eng
+                        .pending_proposal_transactions()
+                        .map(|txs| {
+                            txs.iter()
+                                .take(3)
+                                .map(|tx| hex::encode(&tx.nullifier.0[..8]))
+                                .collect()
+                        })
                         .unwrap_or_default();
-                    let _ = writeln!(f, r#"{{"sessionId":"6fcc0e","hypothesisId":"C","location":"zone_tick.rs:rebroadcast","message":"leader rebroadcast check","data":{{"zone_id":{},"nullifier_set_len":{},"has_stale":{},"pending_nulls_sample":"{:?}"}},"timestamp":{}}}"#,
-                        self.zone_id, self.nullifier_set.len(), is_rebroadcast,
+                    let _ = writeln!(
+                        f,
+                        r#"{{"sessionId":"6fcc0e","hypothesisId":"C","location":"zone_tick.rs:rebroadcast","message":"leader rebroadcast check","data":{{"zone_id":{},"nullifier_set_len":{},"has_stale":{},"pending_nulls_sample":"{:?}"}},"timestamp":{}}}"#,
+                        self.zone_id,
+                        self.nullifier_set.len(),
+                        is_rebroadcast,
                         pending_nulls,
-                        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis()
+                    );
                 }
             }
             // #endregion
@@ -320,7 +371,8 @@ impl ZoneTaskState {
                 self.config.max_block_size
             };
             let drain_start = std::time::Instant::now();
-            let drained = self.mempool
+            let drained = self
+                .mempool
                 .drain_proposal(self.zone_id, effective_block_size);
             let drain_us = drain_start.elapsed().as_micros();
             let before = drained.len();
@@ -332,11 +384,28 @@ impl ZoneTaskState {
             // #region agent log
             {
                 use std::io::Write;
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("debug-6fcc0e.log") {
-                    let _ = writeln!(f, r#"{{"sessionId":"6fcc0e","hypothesisId":"A","location":"zone_tick.rs:new_proposal","message":"leader new proposal drain","data":{{"zone_id":{},"nullifier_set_len":{},"drained":{},"after_filter":{},"spent_dropped":{},"drain_us":{},"mempool_len":{},"effective_block_size":{},"consecutive_timeouts":{}}},"timestamp":{}}}"#,
-                        self.zone_id, self.nullifier_set.len(), before, filtered.len(), dropped,
-                        drain_us, self.mempool.len(self.zone_id), effective_block_size, timeouts,
-                        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open("debug-6fcc0e.log")
+                {
+                    let _ = writeln!(
+                        f,
+                        r#"{{"sessionId":"6fcc0e","hypothesisId":"A","location":"zone_tick.rs:new_proposal","message":"leader new proposal drain","data":{{"zone_id":{},"nullifier_set_len":{},"drained":{},"after_filter":{},"spent_dropped":{},"drain_us":{},"mempool_len":{},"effective_block_size":{},"consecutive_timeouts":{}}},"timestamp":{}}}"#,
+                        self.zone_id,
+                        self.nullifier_set.len(),
+                        before,
+                        filtered.len(),
+                        dropped,
+                        drain_us,
+                        self.mempool.len(self.zone_id),
+                        effective_block_size,
+                        timeouts,
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis()
+                    );
                 }
             }
             // #endregion
@@ -384,9 +453,7 @@ impl ZoneTaskState {
         );
         if !is_rebroadcast {
             let identity2 = &self.identity;
-            if let Some(vote_action) =
-                eng.vote_on_proposal(block, |data| identity2.sign(data))
-            {
+            if let Some(vote_action) = eng.vote_on_proposal(block, |data| identity2.sign(data)) {
                 self.publish_and_self_certify(vote_action);
             }
         }

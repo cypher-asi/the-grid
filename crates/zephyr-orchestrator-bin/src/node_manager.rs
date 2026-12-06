@@ -68,8 +68,7 @@ pub(crate) async fn launch_network(
         skip_proof_verification: true,
     };
 
-    let zephyr_json =
-        serde_json::to_value(&zephyr_config).expect("ZephyrConfig always serializes");
+    let zephyr_json = serde_json::to_value(&zephyr_config).expect("ZephyrConfig always serializes");
 
     let base_dir = std::env::temp_dir().join("zephyr-orchestrator");
     let _ = std::fs::remove_dir_all(&base_dir);
@@ -377,23 +376,26 @@ pub(crate) fn spawn_status_pollers(
                                 }
                             }
 
-                            if let Some(timeouts) =
-                                zephyr.get("zone_consecutive_timeouts").and_then(|v| v.as_object())
+                            if let Some(timeouts) = zephyr
+                                .get("zone_consecutive_timeouts")
+                                .and_then(|v| v.as_object())
                             {
                                 for (k, v) in timeouts {
-                                    if let (Ok(zone_id), Some(ct)) =
-                                        (k.parse::<u32>(), v.as_u64())
+                                    if let (Ok(zone_id), Some(ct)) = (k.parse::<u32>(), v.as_u64())
                                     {
-                                        state.network.zone_consecutive_timeouts.insert(zone_id, ct as u32);
+                                        state
+                                            .network
+                                            .zone_consecutive_timeouts
+                                            .insert(zone_id, ct as u32);
                                     }
                                 }
                             }
-                            if let Some(stalls) =
-                                zephyr.get("zone_stall_durations_ms").and_then(|v| v.as_object())
+                            if let Some(stalls) = zephyr
+                                .get("zone_stall_durations_ms")
+                                .and_then(|v| v.as_object())
                             {
                                 for (k, v) in stalls {
-                                    if let (Ok(zone_id), Some(dur)) =
-                                        (k.parse::<u32>(), v.as_u64())
+                                    if let (Ok(zone_id), Some(dur)) = (k.parse::<u32>(), v.as_u64())
                                     {
                                         state.network.zone_stall_durations_ms.insert(zone_id, dur);
                                     }
@@ -404,9 +406,7 @@ pub(crate) fn spawn_status_pollers(
                                 zephyr.get("zone_heights").and_then(|v| v.as_object())
                             {
                                 for (k, v) in heights {
-                                    if let (Ok(zone_id), Some(h)) =
-                                        (k.parse::<u32>(), v.as_u64())
-                                    {
+                                    if let (Ok(zone_id), Some(h)) = (k.parse::<u32>(), v.as_u64()) {
                                         state.network.zone_heights.insert(zone_id, h);
                                     }
                                 }
@@ -415,7 +415,8 @@ pub(crate) fn spawn_status_pollers(
                             let total_produced = zephyr
                                 .get("blocks_produced")
                                 .and_then(|v| v.as_u64())
-                                .unwrap_or(0) as usize;
+                                .unwrap_or(0)
+                                as usize;
 
                             if let Some(blocks) =
                                 zephyr.get("recent_blocks").and_then(|v| v.as_array())

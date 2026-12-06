@@ -262,25 +262,24 @@ impl ZodeApp {
                 // restarts. Decoding errors on a non-empty field are
                 // also treated as "regenerate" so a corrupted blob does
                 // not permanently lock the user out of a stable peer id.
-                let libp2p_keypair = match grid_net::Keypair::from_protobuf_encoding(
-                    &plaintext.libp2p_keypair,
-                ) {
-                    Ok(kp) => Some(kp),
-                    Err(_) => match Self::ensure_persisted_libp2p_keypair(
-                        &base,
-                        profile_id,
-                        self.session_password.as_deref().unwrap_or_default(),
-                        &mut plaintext,
-                    ) {
+                let libp2p_keypair =
+                    match grid_net::Keypair::from_protobuf_encoding(&plaintext.libp2p_keypair) {
                         Ok(kp) => Some(kp),
-                        Err(e) => {
-                            tracing::warn!(
+                        Err(_) => match Self::ensure_persisted_libp2p_keypair(
+                            &base,
+                            profile_id,
+                            self.session_password.as_deref().unwrap_or_default(),
+                            &mut plaintext,
+                        ) {
+                            Ok(kp) => Some(kp),
+                            Err(e) => {
+                                tracing::warn!(
                                 "failed to persist libp2p keypair for profile {profile_id}: {e}"
                             );
-                            None
-                        }
-                    },
-                };
+                                None
+                            }
+                        },
+                    };
 
                 let caps = zid::MachineKeyCapabilities::from_bits_truncate(plaintext.capabilities);
                 let mk_result = std::thread::Builder::new()

@@ -252,8 +252,7 @@ impl ZodeApp {
         let libp2p_keypair_bytes = match libp2p_keypair.to_protobuf_encoding() {
             Ok(bytes) => bytes,
             Err(e) => {
-                self.identity_state.error =
-                    Some(format!("Failed to encode libp2p keypair: {e}"));
+                self.identity_state.error = Some(format!("Failed to encode libp2p keypair: {e}"));
                 return;
             }
         };

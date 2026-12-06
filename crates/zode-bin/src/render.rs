@@ -315,7 +315,7 @@ fn render_rpc_settings(app: &mut ZodeApp, ui: &mut egui::Ui) {
                     field_label(ui, "Bind Address");
                     ui.add(text_input(&mut app.settings.rpc_bind_addr, 300.0));
                     ui.end_row();
-                    field_label(ui, "API Key (empty = open)");
+                    field_label(ui, "API Key (empty = random, in rpc.token)");
                     ui.add(text_input(&mut app.settings.rpc_api_key, 300.0));
                     ui.end_row();
                 });

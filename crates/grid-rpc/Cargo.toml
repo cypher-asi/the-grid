@@ -10,6 +10,11 @@ axum = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "net"] }
-tower-http = { version = "0.6", features = ["cors", "timeout"] }
+tower-http = { version = "0.6", features = ["timeout"] }
 thiserror = "2"
 tracing = "0.1"
+# OS randomness for the generated API token.
+rand_core = { version = "0.6", features = ["getrandom"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

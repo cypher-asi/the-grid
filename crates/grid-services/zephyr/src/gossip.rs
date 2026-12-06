@@ -110,10 +110,22 @@ impl ServiceGossipHandler for ZephyrGossipHandler {
                         {
                             let decode_us = decode_start.elapsed().as_micros();
                             use std::io::Write;
-                            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("debug-6fcc0e.log") {
-                                let _ = writeln!(f, r#"{{"sessionId":"6fcc0e","hypothesisId":"N","location":"gossip.rs:proposal_decode","message":"proposal decoded","data":{{"bytes":{},"decode_us":{},"sender":"{}"}},"timestamp":{}}}"#,
-                                    data.len(), decode_us, sender_label,
-                                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+                            if let Ok(mut f) = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open("debug-6fcc0e.log")
+                            {
+                                let _ = writeln!(
+                                    f,
+                                    r#"{{"sessionId":"6fcc0e","hypothesisId":"N","location":"gossip.rs:proposal_decode","message":"proposal decoded","data":{{"bytes":{},"decode_us":{},"sender":"{}"}},"timestamp":{}}}"#,
+                                    data.len(),
+                                    decode_us,
+                                    sender_label,
+                                    std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .unwrap_or_default()
+                                        .as_millis()
+                                );
                             }
                         }
                         // #endregion
@@ -133,9 +145,7 @@ impl ServiceGossipHandler for ZephyrGossipHandler {
                             _ => unreachable!(),
                         };
                         debug!(%topic, %sender_label, msg_type, "received consensus message");
-                        if let Err(e) =
-                            self.consensus_vote_tx.try_send((topic.to_owned(), msg))
-                        {
+                        if let Err(e) = self.consensus_vote_tx.try_send((topic.to_owned(), msg)) {
                             warn!(msg_type, "consensus vote channel full, dropping: {e}");
                         }
                     }

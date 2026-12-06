@@ -52,8 +52,7 @@ impl ZoneTaskState {
         mut global_rx: mpsc::Receiver<ZephyrGlobalMessage>,
         shutdown: tokio_util::sync::CancellationToken,
     ) {
-        let round_interval =
-            std::time::Duration::from_millis(self.config.round_interval_ms);
+        let round_interval = std::time::Duration::from_millis(self.config.round_interval_ms);
         let mut round_timer = tokio::time::interval(round_interval);
         round_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -156,11 +155,27 @@ impl ZoneTaskState {
         // #region agent log
         if !batch.is_empty() {
             use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("debug-6fcc0e.log") {
-                let certs = batch.iter().filter(|m| matches!(m, ZephyrGlobalMessage::Certificate { .. })).count();
-                let _ = writeln!(f, r#"{{"sessionId":"6fcc0e","hypothesisId":"E","location":"zone_task.rs:drain_global","message":"global channel drained","data":{{"zone_id":{},"batch_size":{},"cert_count":{},"limit":{}}},"timestamp":{}}}"#,
-                    this.zone_id, batch.len(), certs, limit,
-                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open("debug-6fcc0e.log")
+            {
+                let certs = batch
+                    .iter()
+                    .filter(|m| matches!(m, ZephyrGlobalMessage::Certificate { .. }))
+                    .count();
+                let _ = writeln!(
+                    f,
+                    r#"{{"sessionId":"6fcc0e","hypothesisId":"E","location":"zone_task.rs:drain_global","message":"global channel drained","data":{{"zone_id":{},"batch_size":{},"cert_count":{},"limit":{}}},"timestamp":{}}}"#,
+                    this.zone_id,
+                    batch.len(),
+                    certs,
+                    limit,
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis()
+                );
             }
         }
         // #endregion

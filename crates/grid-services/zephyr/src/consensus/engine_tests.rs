@@ -131,8 +131,15 @@ fn vote_on_valid_proposal() {
     let committee = make_committee_from_keys(&keys);
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
     let li = key_index_for_id(&keys, &leader_id);
-    let mut zc =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0; 32], test_config(), 0);
+    let mut zc = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0; 32],
+        test_config(),
+        0,
+    );
 
     let action = zc.propose(vec![], make_sign_fn(&keys[li])).unwrap();
     let block = match action {
@@ -160,8 +167,15 @@ fn reject_proposal_with_wrong_head() {
     let committee = make_committee_from_keys(&keys);
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
     let li = key_index_for_id(&keys, &leader_id);
-    let mut zc =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0; 32], test_config(), 0);
+    let mut zc = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0; 32],
+        test_config(),
+        0,
+    );
 
     let action = zc.propose(vec![], make_sign_fn(&keys[li])).unwrap();
     let block = match action {
@@ -190,16 +204,30 @@ fn quorum_produces_certificate() {
     let committee = make_committee_from_keys(&keys);
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
     let li = key_index_for_id(&keys, &leader_id);
-    let mut zc =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0; 32], test_config(), 0);
+    let mut zc = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0; 32],
+        test_config(),
+        0,
+    );
 
     let block = match zc.propose(vec![], make_sign_fn(&keys[li])).unwrap() {
         ConsensusAction::BroadcastProposal(p) => p,
         _ => panic!("expected proposal"),
     };
 
-    let mut collector =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0; 32], test_config(), 0);
+    let mut collector = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0; 32],
+        test_config(),
+        0,
+    );
 
     for (i, voter) in committee[..2].iter().enumerate() {
         let vote = BlockVote {
@@ -209,8 +237,7 @@ fn quorum_produces_certificate() {
             voter_id: voter.validator_id,
             signature: keys[i].sign(&block.block_hash).to_bytes().to_vec(),
         };
-        if let Some(ConsensusAction::BroadcastCertificate(cert)) = collector.receive_vote(vote)
-        {
+        if let Some(ConsensusAction::BroadcastCertificate(cert)) = collector.receive_vote(vote) {
             assert_eq!(cert.zone_id, 0);
             assert_eq!(cert.signatures.len(), 2);
             return;
@@ -226,8 +253,15 @@ fn second_proposal_rejected_after_voting() {
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
     let li = key_index_for_id(&keys, &leader_id);
 
-    let mut leader =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0; 32], test_config(), 0);
+    let mut leader = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0; 32],
+        test_config(),
+        0,
+    );
     let block_a = match leader.propose(vec![], make_sign_fn(&keys[li])).unwrap() {
         ConsensusAction::BroadcastProposal(b) => b,
         _ => panic!("expected proposal"),
@@ -262,8 +296,15 @@ fn vote_lock_resets_after_timeout() {
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
     let li = key_index_for_id(&keys, &leader_id);
 
-    let mut leader =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0; 32], test_config(), 0);
+    let mut leader = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0; 32],
+        test_config(),
+        0,
+    );
     let block = match leader.propose(vec![], make_sign_fn(&keys[li])).unwrap() {
         ConsensusAction::BroadcastProposal(b) => b,
         _ => panic!("expected proposal"),
@@ -297,8 +338,15 @@ fn leader_can_self_vote_after_propose() {
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
     let li = key_index_for_id(&keys, &leader_id);
 
-    let mut zc =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0; 32], test_config(), 0);
+    let mut zc = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0; 32],
+        test_config(),
+        0,
+    );
     let block = match zc.propose(vec![], make_sign_fn(&keys[li])).unwrap() {
         ConsensusAction::BroadcastProposal(b) => b,
         _ => panic!("expected proposal"),
@@ -317,8 +365,15 @@ fn apply_cert_from_previous_epoch() {
     let committee = make_committee_from_keys(&keys);
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
 
-    let mut zc =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0xAA; 32], test_config(), 0);
+    let mut zc = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0xAA; 32],
+        test_config(),
+        0,
+    );
 
     zc.advance_to_epoch(1, committee.clone());
     assert_eq!(zc.epoch(), 1);
@@ -337,8 +392,15 @@ fn fork_recovery_adopts_mismatched_cert() {
     let committee = make_committee_from_keys(&keys);
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
 
-    let mut zc =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0xAA; 32], test_config(), 0);
+    let mut zc = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0xAA; 32],
+        test_config(),
+        0,
+    );
 
     let cert = make_cert(0, 0, 0, [0xCC; 32], [0xBB; 32], &keys, &[0, 1]);
     assert!(
@@ -367,8 +429,15 @@ fn fork_recovery_adopts_proposal_chain_tip() {
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
     let li = key_index_for_id(&keys, &leader_id);
 
-    let mut leader =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0xBB; 32], test_config(), 0);
+    let mut leader = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0xBB; 32],
+        test_config(),
+        0,
+    );
     let block = match leader.propose(vec![], make_sign_fn(&keys[li])).unwrap() {
         ConsensusAction::BroadcastProposal(b) => b,
         _ => panic!("expected proposal"),
@@ -417,8 +486,15 @@ fn consecutive_timeouts_persist_across_epochs() {
     let committee = make_committee_from_keys(&keys);
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
 
-    let mut zc =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0; 32], test_config(), 0);
+    let mut zc = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0; 32],
+        test_config(),
+        0,
+    );
 
     zc.timeout_round();
     zc.timeout_round();
@@ -439,8 +515,15 @@ fn advance_round_decrements_consecutive_timeouts() {
     let committee = make_committee_from_keys(&keys);
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
 
-    let mut zc =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0xAA; 32], test_config(), 0);
+    let mut zc = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0xAA; 32],
+        test_config(),
+        0,
+    );
 
     for _ in 0..5 {
         zc.timeout_round();
@@ -482,8 +565,15 @@ fn fork_recovery_resets_consecutive_timeouts() {
     let committee = make_committee_from_keys(&keys);
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
 
-    let mut zc =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0xAA; 32], test_config(), 0);
+    let mut zc = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0xAA; 32],
+        test_config(),
+        0,
+    );
 
     for _ in 0..4 {
         zc.timeout_round();
@@ -515,8 +605,15 @@ fn fork_recovery_accepts_cert_one_behind() {
     let committee = make_committee_from_keys(&keys);
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
 
-    let mut zc =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0xAA; 32], test_config(), 0);
+    let mut zc = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0xAA; 32],
+        test_config(),
+        0,
+    );
 
     let normal_cert = make_cert(0, 0, 0, [0xBB; 32], [0xAA; 32], &keys, &[0, 1]);
     assert!(zc.apply_certificate(&normal_cert));
@@ -544,8 +641,15 @@ fn fork_recovery_rejects_ancient_cert() {
     let committee = make_committee_from_keys(&keys);
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
 
-    let mut zc =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0xAA; 32], test_config(), 0);
+    let mut zc = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0xAA; 32],
+        test_config(),
+        0,
+    );
 
     for i in 0..5u8 {
         let parent = if i == 0 {
@@ -576,8 +680,15 @@ fn fork_recovery_rejects_backward_proposal() {
     let leader_id = leader_for_round(&committee, 0, 0).validator_id;
     let li = key_index_for_id(&keys, &leader_id);
 
-    let mut leader =
-        ZoneConsensus::new(0, 0, committee.clone(), leader_id, [0xBB; 32], test_config(), 0);
+    let mut leader = ZoneConsensus::new(
+        0,
+        0,
+        committee.clone(),
+        leader_id,
+        [0xBB; 32],
+        test_config(),
+        0,
+    );
     let block = match leader.propose(vec![], make_sign_fn(&keys[li])).unwrap() {
         ConsensusAction::BroadcastProposal(b) => b,
         _ => panic!("expected proposal"),

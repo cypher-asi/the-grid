@@ -311,10 +311,9 @@ mod tests {
     fn extract_dial_target_returns_destination_not_relay_for_circuit() {
         let relay = PeerId::random();
         let dest = PeerId::random();
-        let addr: Multiaddr =
-            format!("/ip4/1.2.3.4/tcp/3691/p2p/{relay}/p2p-circuit/p2p/{dest}")
-                .parse()
-                .unwrap();
+        let addr: Multiaddr = format!("/ip4/1.2.3.4/tcp/3691/p2p/{relay}/p2p-circuit/p2p/{dest}")
+            .parse()
+            .unwrap();
         assert_eq!(extract_dial_target(&addr), Some(dest));
         // The legacy `extract_peer_id` would return the relay here -- the
         // whole point of this helper is to disambiguate them.

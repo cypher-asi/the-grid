@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use grid_core::{
-    KvContainsRequest, KvDeleteRequest, KvGetRequest, KvPrefixScanRequest, KvPutRequest,
     SectorAppendRequest, SectorBatchAppendRequest, SectorBatchLogLengthRequest,
     SectorLogLengthRequest, SectorReadLogRequest, SectorRequest, SectorResponse,
 };
@@ -77,15 +76,8 @@ pub(crate) fn dispatch(
             req,
             SectorRequest::BatchLogLength,
         ),
-        "kv.get" => dispatch_typed::<KvGetRequest>(handler, req, SectorRequest::KvGet),
-        "kv.put" => dispatch_typed::<KvPutRequest>(handler, req, SectorRequest::KvPut),
-        "kv.delete" => dispatch_typed::<KvDeleteRequest>(handler, req, SectorRequest::KvDelete),
-        "kv.contains" => {
-            dispatch_typed::<KvContainsRequest>(handler, req, SectorRequest::KvContains)
-        }
-        "kv.prefixScan" => {
-            dispatch_typed::<KvPrefixScanRequest>(handler, req, SectorRequest::KvPrefixScan)
-        }
+        // `kv.*` methods are deliberately not exposed: KV is for in-process
+        // services only, so they fall through to METHOD_NOT_FOUND.
         _ => error_response(
             req.id.clone(),
             METHOD_NOT_FOUND,
@@ -143,10 +135,7 @@ fn error_response(id: Value, code: i32, message: &str) -> JsonRpcResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grid_core::{
-        KvContainsResponse, KvDeleteResponse, KvGetResponse, KvPrefixScanResponse, KvPutResponse,
-        SectorLogLengthResponse, SectorRequest, SectorResponse,
-    };
+    use grid_core::{SectorLogLengthResponse, SectorRequest, SectorResponse};
 
     struct MockHandler;
 
@@ -157,28 +146,6 @@ mod tests {
                     length: 42,
                     error_code: None,
                 }),
-                SectorRequest::KvGet(_) => SectorResponse::KvGet(KvGetResponse {
-                    value: Some(b"hello".to_vec()),
-                    error_code: None,
-                }),
-                SectorRequest::KvPut(_) => SectorResponse::KvPut(KvPutResponse {
-                    ok: true,
-                    error_code: None,
-                }),
-                SectorRequest::KvDelete(_) => SectorResponse::KvDelete(KvDeleteResponse {
-                    ok: true,
-                    error_code: None,
-                }),
-                SectorRequest::KvContains(_) => SectorResponse::KvContains(KvContainsResponse {
-                    exists: true,
-                    error_code: None,
-                }),
-                SectorRequest::KvPrefixScan(_) => {
-                    SectorResponse::KvPrefixScan(KvPrefixScanResponse {
-                        entries: Vec::new(),
-                        error_code: None,
-                    })
-                }
                 _ => unimplemented!("MockHandler: unsupported request"),
             }
         }
@@ -249,50 +216,28 @@ mod tests {
         assert_eq!(err.code, INVALID_PARAMS);
     }
 
-    fn kv_params(key: &[u8]) -> Value {
+    #[test]
+    fn kv_methods_return_method_not_found() {
         let program_id_bytes: Vec<u8> = vec![1; 32];
-        serde_json::json!({
+        let params = serde_json::json!({
             "program_id": program_id_bytes,
-            "key": key,
-        })
-    }
-
-    #[test]
-    fn kv_get_dispatch_returns_result() {
-        let req = make_request("2.0", "kv.get", kv_params(b"mykey"));
-        let resp = dispatch(&MockHandler, None, &req);
-        assert!(resp.error.is_none(), "unexpected error: {:?}", resp.error);
-        let result = resp.result.as_ref().unwrap();
-        assert!(result["KvGet"]["value"].is_array());
-    }
-
-    #[test]
-    fn kv_put_dispatch_returns_result() {
-        let mut params = kv_params(b"mykey");
-        params["value"] = serde_json::json!(vec![1u8, 2, 3]);
-        let req = make_request("2.0", "kv.put", params);
-        let resp = dispatch(&MockHandler, None, &req);
-        assert!(resp.error.is_none(), "unexpected error: {:?}", resp.error);
-        let result = resp.result.as_ref().unwrap();
-        assert_eq!(result["KvPut"]["ok"], true);
-    }
-
-    #[test]
-    fn kv_delete_dispatch_returns_result() {
-        let req = make_request("2.0", "kv.delete", kv_params(b"mykey"));
-        let resp = dispatch(&MockHandler, None, &req);
-        assert!(resp.error.is_none(), "unexpected error: {:?}", resp.error);
-        let result = resp.result.as_ref().unwrap();
-        assert_eq!(result["KvDelete"]["ok"], true);
-    }
-
-    #[test]
-    fn kv_contains_dispatch_returns_result() {
-        let req = make_request("2.0", "kv.contains", kv_params(b"mykey"));
-        let resp = dispatch(&MockHandler, None, &req);
-        assert!(resp.error.is_none(), "unexpected error: {:?}", resp.error);
-        let result = resp.result.as_ref().unwrap();
-        assert_eq!(result["KvContains"]["exists"], true);
+            "key": b"mykey",
+            "value": [1, 2, 3],
+            "prefix": [],
+        });
+        for method in [
+            "kv.get",
+            "kv.put",
+            "kv.delete",
+            "kv.contains",
+            "kv.prefixScan",
+        ] {
+            let req = make_request("2.0", method, params.clone());
+            let resp = dispatch(&MockHandler, None, &req);
+            assert!(resp.result.is_none(), "{method} returned a result");
+            let err = resp.error.as_ref().unwrap();
+            assert_eq!(err.code, METHOD_NOT_FOUND, "{method}");
+        }
     }
 
     struct MockNodeStatus;

@@ -12,6 +12,7 @@ grid-rpc = { path = "../grid-rpc" }
 async-trait = "0.1"
 axum = "0.8"
 hex = "0.4"
+rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1", features = ["derive"] }
 serde_bytes = "0.11"
 serde_json = "1"

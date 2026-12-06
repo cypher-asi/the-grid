@@ -51,4 +51,8 @@ bash 06-verify.sh
 - If key settings are omitted, stage 03 creates a temporary EC2 key pair and stores path in `.state`.
 - `04-build-relay.sh` clones `zid` to `/opt/zid` and `the-grid` to `/opt/the-grid` on the Ubuntu host, then builds there.
 - `05-deploy-service.sh` installs a `systemd` service named `grid-relayd` using the host-built binary.
+- Relay limits come from `.env`: `RELAY_MAX_RESERVATIONS`, `RELAY_MAX_CIRCUITS`, `RELAY_MAX_CIRCUIT_SECS` and `RELAY_MAX_CIRCUIT_BYTES`. Stage 05 passes them to the service as `GRID_RELAY_*` variables.
+- Each relayed circuit is closed after `RELAY_MAX_CIRCUIT_SECS` seconds (default 3600, at most 86400) or `RELAY_MAX_CIRCUIT_BYTES` bytes (default 1 GiB, at most 16 GiB), whichever comes first. Zero is refused.
+- The relay identity key is `/var/lib/grid-relayd/keypair`. Stage 05 creates `/var/lib/grid-relayd` with mode `0700`, owned by the `grid` user. The relay creates the key with mode `0600`, and at startup it changes an existing key that group or others can read back to `0600`.
+- The key file fixes the relay's peer ID. Do not copy it off the host except to a private backup.
 - Make scripts executable if needed: `chmod +x *.sh`.

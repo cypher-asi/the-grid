@@ -24,18 +24,19 @@ mod config;
 mod error;
 mod gossip;
 mod metrics;
+mod rpc_token;
 mod sector_handler;
 mod types;
 mod zode;
 
-pub use config::default_program_ids;
+pub use config::{default_program_ids, DEFAULT_MAX_PER_PROGRAM_BYTES};
 pub use config::{
     DefaultProgramsConfig, DefaultServicesConfig, SectorFilter, SectorLimitsConfig,
     ServiceRegistryConfig, ZodeConfig,
 };
 pub use error::ZodeError;
-pub use grid_rpc::RpcConfig;
+pub use grid_rpc::{validate_bind_addr, RpcConfig};
 pub use metrics::{MetricsSnapshot, ZodeMetrics};
-pub use sector_handler::SectorRequestHandler;
+pub use sector_handler::{RequestOrigin, SectorRequestHandler};
 pub use types::{GossipAppendResult, GossipRejectReason, LogEvent, LogLevel, ZodeStatus};
 pub use zode::Zode;

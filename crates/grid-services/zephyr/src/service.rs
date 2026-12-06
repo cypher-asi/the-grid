@@ -411,15 +411,12 @@ impl Service for ZephyrService {
             let zt = self.zone_topic(zone_id);
             let ct = self.consensus_topic(zone_id);
 
-            let nullifier_set =
-                crate::storage::NullifierSet::in_memory(zone_id);
+            let nullifier_set = crate::storage::NullifierSet::in_memory(zone_id);
 
             let mut zone_state = crate::zone_task::ZoneTaskState {
                 zone_id,
                 engine: None,
-                pending_certs: crate::consensus::PendingCertBuffer::new(
-                    config.max_pending_certs,
-                ),
+                pending_certs: crate::consensus::PendingCertBuffer::new(config.max_pending_certs),
                 block_tx_cache: HashMap::new(),
                 block_nullifiers: HashMap::new(),
                 deferred_cleanups: HashMap::new(),
@@ -868,5 +865,4 @@ mod tests {
         assert!(m.is_object());
         assert_eq!(m["current_epoch"], 0);
     }
-
 }

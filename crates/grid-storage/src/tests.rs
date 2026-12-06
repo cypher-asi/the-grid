@@ -212,3 +212,26 @@ fn kv_isolated_per_program() {
         Some(b"p2-val".as_slice())
     );
 }
+
+#[test]
+fn program_size_bytes_sums_entries_per_program() {
+    let (db, _dir) = open_temp_db();
+    let pid = test_pid();
+    let other = ProgramId::from([0x22; 32]);
+    let below = ProgramId::from([0x10; 32]);
+    assert_eq!(db.program_size_bytes(&pid).expect("size"), 0);
+
+    db.append(&pid, &test_sid(), b"12345").expect("append");
+    db.append(&pid, &SectorId::from_bytes(vec![0xBB; 32]), b"123")
+        .expect("append");
+    db.append(&other, &test_sid(), b"1234567890")
+        .expect("append");
+    db.append(&below, &test_sid(), b"12").expect("append");
+    db.store_proof(&pid, &test_sid(), 0, b"proof-bytes-not-counted")
+        .expect("proof");
+    db.kv_put(&pid, b"k", b"kv-not-counted").expect("kv");
+
+    assert_eq!(db.program_size_bytes(&pid).expect("size"), 8);
+    assert_eq!(db.program_size_bytes(&other).expect("size"), 10);
+    assert_eq!(db.program_size_bytes(&below).expect("size"), 2);
+}

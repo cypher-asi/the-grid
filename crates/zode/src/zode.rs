@@ -17,7 +17,8 @@ use grid_rpc::{NodeStatus, RpcConfig, RpcServer};
 use crate::config::ZodeConfig;
 use crate::error::ZodeError;
 use crate::metrics::ZodeMetrics;
-use crate::sector_handler::SectorRequestHandler;
+use crate::rpc_token::{write_rpc_token, RPC_TOKEN_FILE};
+use crate::sector_handler::{RequestOrigin, RpcSectorDispatch, SectorRequestHandler};
 pub use crate::types::{LogEvent, ZodeStatus};
 
 type SectorRequestSubmission = (
@@ -67,7 +68,6 @@ struct NodeStatusProvider {
     peer_ips: Arc<RwLock<HashMap<String, String>>>,
     peer_last_activity: Arc<RwLock<HashMap<String, u64>>>,
     topics: Arc<RwLock<Vec<String>>>,
-    rpc_config: RpcConfig,
 }
 
 impl NodeStatus for NodeStatusProvider {
@@ -99,7 +99,7 @@ impl NodeStatus for NodeStatusProvider {
             metrics,
             rpc_enabled: true,
             rpc_addr: None,
-            rpc_auth_required: self.rpc_config.api_key.is_some(),
+            rpc_auth_required: true,
             peer_ips,
             peer_last_activity,
         };
@@ -242,21 +242,25 @@ impl Zode {
             peer_ips: Arc::clone(&peer_ips),
             peer_last_activity: Arc::clone(&peer_last_activity),
             topics: Arc::clone(&topics),
-            rpc_config: config.rpc.clone(),
         });
 
         let rpc_server = if config.rpc.enabled {
             match RpcServer::start(
                 &config.rpc,
-                Arc::clone(&sector_handler) as _,
+                Arc::new(RpcSectorDispatch(Arc::clone(&sector_handler))),
                 Some(node_status),
                 Some(service_router),
             )
             .await
             {
                 Ok(rpc) => {
+                    let token_path = data_dir.join(RPC_TOKEN_FILE);
+                    if let Err(e) = write_rpc_token(&token_path, rpc.api_key()).await {
+                        warn!(error = %e, path = ?token_path, "failed to write RPC token file");
+                    }
                     let _ = event_tx.send(LogEvent::RpcStarted {
                         bind_addr: rpc.bind_addr().to_string(),
+                        token_path: token_path.display().to_string(),
                     });
                     Some(rpc)
                 }
@@ -445,15 +449,11 @@ impl Zode {
         let (rpc_enabled, rpc_addr, rpc_auth_required) = if let Ok(rpc) = self.rpc_server.try_lock()
         {
             match *rpc {
-                Some(ref rpc) => (true, Some(rpc.bind_addr().to_string()), rpc.auth_required()),
+                Some(ref rpc) => (true, Some(rpc.bind_addr().to_string()), true),
                 None => (false, None, false),
             }
         } else {
-            (
-                self.rpc_config.enabled,
-                None,
-                self.rpc_config.api_key.is_some(),
-            )
+            (self.rpc_config.enabled, None, self.rpc_config.enabled)
         };
 
         let peer_ips = self.peer_ips.read().map(|g| g.clone()).unwrap_or_default();
@@ -711,8 +711,7 @@ impl Zode {
             }
         }
 
-        let mut peer_snapshot_interval =
-            tokio::time::interval(std::time::Duration::from_secs(2));
+        let mut peer_snapshot_interval = tokio::time::interval(std::time::Duration::from_secs(2));
         peer_snapshot_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         loop {
@@ -1016,7 +1015,7 @@ impl Zode {
         debug!(%peer, "incoming sector request");
         let handler = Arc::clone(sector_handler);
         let result = tokio::task::spawn_blocking(move || {
-            let response = handler.handle_sector_request(&request);
+            let response = handler.handle_sector_request(&request, RequestOrigin::Remote);
             (request, response)
         })
         .await;

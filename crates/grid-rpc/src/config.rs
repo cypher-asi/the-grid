@@ -5,9 +5,11 @@ use std::net::SocketAddr;
 pub struct RpcConfig {
     /// Enable the RPC server. Default: `false`.
     pub enabled: bool,
-    /// Bind address. Default: `127.0.0.1:4690`.
+    /// Bind address. Must be a loopback address. Default: `127.0.0.1:4690`.
     pub bind_addr: SocketAddr,
-    /// Optional API key. `None` = open access.
+    /// API key (Bearer token) required on every request. `None` or empty =
+    /// generate a random token at start. A supplied key must be at least
+    /// 16 characters long.
     pub api_key: Option<String>,
 }
 

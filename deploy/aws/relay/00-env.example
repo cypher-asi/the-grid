@@ -12,6 +12,10 @@ RELAY_PORT=3691
 RELAY_LOG=info
 RELAY_MAX_RESERVATIONS=256
 RELAY_MAX_CIRCUITS=512
+# Per-circuit caps: max lifetime in seconds (1 to 86400) and max bytes
+# (1 to 17179869184, which is 16 GiB). Defaults: 1 hour and 1 GiB.
+RELAY_MAX_CIRCUIT_SECS=3600
+RELAY_MAX_CIRCUIT_BYTES=1073741824
 
 # Source build settings (built on the Ubuntu host in stage 04)
 GRID_REPO_URL=https://github.com/cypher-asi/the-grid

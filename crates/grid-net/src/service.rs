@@ -619,8 +619,7 @@ impl NetworkService {
                                     .kademlia
                                     .remove_address(&failed_peer, &normalized);
                             }
-                            if crate::addr::is_dialable(&normalized, self.allow_private_addresses)
-                            {
+                            if crate::addr::is_dialable(&normalized, self.allow_private_addresses) {
                                 self.insert_peer_addr(obtained, normalized.clone());
                                 if self.kademlia_enabled {
                                     self.swarm

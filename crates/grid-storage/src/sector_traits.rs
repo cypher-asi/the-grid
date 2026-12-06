@@ -59,6 +59,14 @@ pub trait SectorStore {
     /// List all sector IDs stored for a given program.
     fn list_sectors(&self, program_id: &ProgramId) -> Result<Vec<SectorId>, StorageError>;
 
+    /// Total size in bytes of the log entries stored for a program, across
+    /// all of its sectors. Proofs are not counted.
+    ///
+    /// Used to enforce per-program storage quotas. There is deliberately no
+    /// default implementation: a store that cannot report usage must say so
+    /// explicitly rather than silently disabling the quota.
+    fn program_size_bytes(&self, program_id: &ProgramId) -> Result<u64, StorageError>;
+
     /// Persist a proof blob for a given sector log entry.
     fn store_proof(
         &self,

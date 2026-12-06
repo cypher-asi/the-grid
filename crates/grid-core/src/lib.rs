@@ -27,8 +27,8 @@ pub use sector_protocol::{
     KvPrefixScanResponse, KvPutRequest, KvPutResponse, SchemaHash, SectorAppendRequest,
     SectorAppendResponse, SectorAppendResult, SectorBatchAppendEntry, SectorBatchAppendRequest,
     SectorBatchAppendResponse, SectorBatchLogLengthRequest, SectorBatchLogLengthResponse,
-    SectorLogLengthRequest, SectorLogLengthResponse, SectorLogLengthResult,
-    SectorReadLogRequest, SectorReadLogResponse, SectorRequest, SectorResponse, ShapeProof,
-    MAX_BATCH_ENTRIES, MAX_BATCH_PAYLOAD_BYTES,
+    SectorLogLengthRequest, SectorLogLengthResponse, SectorLogLengthResult, SectorReadLogRequest,
+    SectorReadLogResponse, SectorRequest, SectorResponse, ShapeProof, MAX_BATCH_ENTRIES,
+    MAX_BATCH_PAYLOAD_BYTES,
 };
 pub use util::format_bytes;

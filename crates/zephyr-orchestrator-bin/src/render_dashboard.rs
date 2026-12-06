@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::app::OrchestratorApp;
-use crate::components::tokens::{self, colors, font_size, spacing};
 use crate::components::labels::field_label;
+use crate::components::tokens::{self, colors, font_size, spacing};
 use crate::components::{section, section_heading_with_right};
 use crate::helpers::{fmt_float_comma, fmt_int_comma, format_uptime, node_color};
 use crate::state::{AppState, RecentBlock};
@@ -90,10 +90,13 @@ fn render_traffic_controls(app: &mut OrchestratorApp, ui: &mut egui::Ui, _state:
             ui.add_space(spacing::LG);
 
             ui.label(
-                egui::RichText::new(format!("Actual: {} tx/s", fmt_float_comma(_state.network.actual_tps, 0)))
-                    .size(font_size::SMALL)
-                    .color(colors::ACCENT)
-                    .strong(),
+                egui::RichText::new(format!(
+                    "Actual: {} tx/s",
+                    fmt_float_comma(_state.network.actual_tps, 0)
+                ))
+                .size(font_size::SMALL)
+                .color(colors::ACCENT)
+                .strong(),
             );
 
             if _state.traffic_stats.backpressure_active {
@@ -110,7 +113,18 @@ fn render_traffic_controls(app: &mut OrchestratorApp, ui: &mut egui::Ui, _state:
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                const PRESETS: [f32; 10] = [1_000.0, 2_500.0, 5_000.0, 10_000.0, 15_000.0, 20_000.0, 50_000.0, 100_000.0, 500_000.0, 1_000_000.0];
+                const PRESETS: [f32; 10] = [
+                    1_000.0,
+                    2_500.0,
+                    5_000.0,
+                    10_000.0,
+                    15_000.0,
+                    20_000.0,
+                    50_000.0,
+                    100_000.0,
+                    500_000.0,
+                    1_000_000.0,
+                ];
                 for &preset in PRESETS.iter().rev() {
                     let label = if preset == 2_500.0 {
                         "2.5k".to_string()
@@ -130,19 +144,25 @@ fn render_traffic_controls(app: &mut OrchestratorApp, ui: &mut egui::Ui, _state:
                         wv.hovered.weak_bg_fill,
                         wv.active.weak_bg_fill,
                     );
-                    wv.inactive.weak_bg_fill =
-                        if active { colors::SURFACE_RAISED } else { egui::Color32::BLACK };
+                    wv.inactive.weak_bg_fill = if active {
+                        colors::SURFACE_RAISED
+                    } else {
+                        egui::Color32::BLACK
+                    };
                     wv.hovered.weak_bg_fill = colors::SURFACE_INTERACTIVE;
                     wv.active.weak_bg_fill = colors::BORDER;
 
-                    let btn = egui::Button::new(
-                        egui::RichText::new(&label)
-                            .size(font_size::TINY)
-                            .color(if active { colors::ACCENT } else { egui::Color32::WHITE }),
-                    )
-                    .stroke(tokens::default_stroke())
-                    .corner_radius(0.0)
-                    .min_size(size);
+                    let btn =
+                        egui::Button::new(egui::RichText::new(&label).size(font_size::TINY).color(
+                            if active {
+                                colors::ACCENT
+                            } else {
+                                egui::Color32::WHITE
+                            },
+                        ))
+                        .stroke(tokens::default_stroke())
+                        .corner_radius(0.0)
+                        .min_size(size);
 
                     if ui.add(btn).clicked() {
                         app.traffic_rate = preset;
@@ -240,16 +260,30 @@ fn render_zone_card(ui: &mut egui::Ui, zone_id: u32, state: &AppState, card_w: f
         );
     }
 
-    let height = state.network.zone_heights.get(&zone_id).copied().unwrap_or(0);
+    let height = state
+        .network
+        .zone_heights
+        .get(&zone_id)
+        .copied()
+        .unwrap_or(0);
     painter.text(
         egui::pos2(inner.right(), inner.top()),
         egui::Align2::RIGHT_TOP,
         format!("#{height}"),
         egui::FontId::proportional(font_size::SUBTITLE),
-        if height > 0 { colors::ACCENT } else { colors::TEXT_MUTED },
+        if height > 0 {
+            colors::ACCENT
+        } else {
+            colors::TEXT_MUTED
+        },
     );
 
-    let consecutive_timeouts = state.network.zone_consecutive_timeouts.get(&zone_id).copied().unwrap_or(0);
+    let consecutive_timeouts = state
+        .network
+        .zone_consecutive_timeouts
+        .get(&zone_id)
+        .copied()
+        .unwrap_or(0);
     if consecutive_timeouts > 0 {
         let stall_color = egui::Color32::from_rgb(255, 165, 0);
         painter.text(
@@ -431,7 +465,12 @@ fn render_zone_activity_column(
     ui.vertical(|ui| {
         ui.set_width(col_w);
 
-        let height = state.network.zone_heights.get(&zone_id).copied().unwrap_or(0);
+        let height = state
+            .network
+            .zone_heights
+            .get(&zone_id)
+            .copied()
+            .unwrap_or(0);
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new(format!("ZONE {zone_id}"))
@@ -441,7 +480,11 @@ fn render_zone_activity_column(
             ui.label(
                 egui::RichText::new(format!("#{height}"))
                     .size(font_size::SMALL)
-                    .color(if height > 0 { colors::ACCENT } else { colors::TEXT_MUTED }),
+                    .color(if height > 0 {
+                        colors::ACCENT
+                    } else {
+                        colors::TEXT_MUTED
+                    }),
             );
         });
 
@@ -455,10 +498,7 @@ fn render_zone_activity_column(
             .show(ui, |ui| {
                 ui.set_width(col_w - spacing::SM * 2.0);
 
-                let zone_blocks: Vec<_> = blocks
-                    .iter()
-                    .filter(|b| b.zone_id == zone_id)
-                    .collect();
+                let zone_blocks: Vec<_> = blocks.iter().filter(|b| b.zone_id == zone_id).collect();
 
                 if zone_blocks.is_empty() {
                     ui.add_space(spacing::MD);

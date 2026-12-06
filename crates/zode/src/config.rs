@@ -117,15 +117,21 @@ impl ZodeConfig {
 pub struct SectorLimitsConfig {
     /// Maximum payload size per sector entry (bytes). Default: 256 KB.
     pub max_slot_size_bytes: u64,
-    /// Maximum total storage per program (bytes). `None` = unlimited.
+    /// Maximum bytes of log entries stored per program. Default:
+    /// [`DEFAULT_MAX_PER_PROGRAM_BYTES`]. `None` disables the quota and lets
+    /// any peer fill the disk through one program; use it only for tests or
+    /// closed deployments.
     pub max_per_program_bytes: Option<u64>,
 }
+
+/// Default per-program storage quota: 1 GiB.
+pub const DEFAULT_MAX_PER_PROGRAM_BYTES: u64 = 1024 * 1024 * 1024;
 
 impl Default for SectorLimitsConfig {
     fn default() -> Self {
         Self {
             max_slot_size_bytes: 256 * 1024,
-            max_per_program_bytes: None,
+            max_per_program_bytes: Some(DEFAULT_MAX_PER_PROGRAM_BYTES),
         }
     }
 }

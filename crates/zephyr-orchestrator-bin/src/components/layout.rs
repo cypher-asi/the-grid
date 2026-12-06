@@ -53,11 +53,7 @@ pub(crate) fn section_heading(ui: &mut egui::Ui, title: &str) {
     );
 }
 
-pub(crate) fn section_heading_with_right(
-    ui: &mut egui::Ui,
-    title: &str,
-    right_text: &str,
-) {
+pub(crate) fn section_heading_with_right(ui: &mut egui::Ui, title: &str, right_text: &str) {
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new(title.to_uppercase())

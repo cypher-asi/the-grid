@@ -96,8 +96,7 @@ impl TestNetwork {
                 node.engine.timeout_round();
             }
             if node.engine.is_leader() && !node.engine.has_pending_proposal() {
-                if let Some(action) = node.engine.propose(vec![], make_sign_fn(&node.signing_key))
-                {
+                if let Some(action) = node.engine.propose(vec![], make_sign_fn(&node.signing_key)) {
                     node.outbox.push(action);
                 }
             }
@@ -125,9 +124,9 @@ impl TestNetwork {
                 if !node.connected {
                     continue;
                 }
-                if let Some(vote) =
-                    node.engine
-                        .vote_on_proposal(proposal, make_sign_fn(&node.signing_key))
+                if let Some(vote) = node
+                    .engine
+                    .vote_on_proposal(proposal, make_sign_fn(&node.signing_key))
                 {
                     node.outbox.push(vote);
                 }
