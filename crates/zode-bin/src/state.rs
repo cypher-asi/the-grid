@@ -1,10 +1,8 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use grid_core::{ProgramId, SectorId};
-use grid_crypto::SectorKey;
-use grid_programs_interlink::interlink::ChannelId;
+use grid_core::ProgramId;
 use grid_service::ServiceId;
 use zeroize::Zeroize;
 use zode::ZodeStatus;
@@ -277,67 +275,4 @@ pub(crate) enum SignatureStatus {
     None,
     Verified,
     Failed,
-}
-
-/// Incremental update carrying newly-discovered or history messages.
-pub(crate) struct InterlinkUpdate {
-    pub new_messages: Vec<DisplayMessage>,
-    pub error: Option<String>,
-    /// When set, messages are older history that should be prepended, and
-    /// `earliest_loaded_index` should be updated to this value.
-    pub prepend_earliest: Option<u64>,
-}
-
-pub(crate) struct InterlinkState {
-    pub messages: Vec<DisplayMessage>,
-    pub seen_messages: HashSet<u64>,
-    pub compose: String,
-    pub sector_key: Option<SectorKey>,
-    pub machine_did: String,
-    pub signing_keypair: Option<Arc<zid::MachineKeyPair>>,
-    pub channel_id: Option<ChannelId>,
-    pub program_id: Option<ProgramId>,
-    /// Per-channel sector ID (one sector per channel in append model).
-    pub sector_id: Option<SectorId>,
-    pub prover: Option<Box<grid_proof_groth16::Groth16ShapeProver>>,
-    /// Receives the prover once background loading completes.
-    pub prover_rx: Option<
-        tokio::sync::mpsc::Receiver<Result<Box<grid_proof_groth16::Groth16ShapeProver>, String>>,
-    >,
-    /// Earliest log index that has been loaded into `messages`.
-    /// When > 0 there is older history available to lazy-load.
-    pub earliest_loaded_index: u64,
-    pub error: Option<String>,
-    pub initialized: bool,
-    pub scroll_to_bottom: bool,
-    pub focus_compose: bool,
-    pub update_rx: Option<tokio::sync::mpsc::Receiver<InterlinkUpdate>>,
-    pub history_rx: Option<tokio::sync::mpsc::Receiver<InterlinkUpdate>>,
-    pub refresh_tx: Option<tokio::sync::mpsc::Sender<()>>,
-}
-
-impl InterlinkState {
-    pub fn error_only(msg: &str) -> Self {
-        Self {
-            messages: Vec::new(),
-            seen_messages: HashSet::new(),
-            compose: String::new(),
-            sector_key: None,
-            machine_did: String::new(),
-            signing_keypair: None,
-            channel_id: None,
-            program_id: None,
-            sector_id: None,
-            prover: None,
-            prover_rx: None,
-            earliest_loaded_index: 0,
-            error: Some(msg.to_string()),
-            initialized: true,
-            scroll_to_bottom: false,
-            focus_compose: false,
-            update_rx: None,
-            history_rx: None,
-            refresh_tx: None,
-        }
-    }
 }
