@@ -21,7 +21,9 @@ pub mod handshake;
 pub mod identity;
 mod limits;
 pub mod node;
+pub mod peers;
 pub mod record;
+pub mod relay;
 mod reqres;
 pub mod tcp;
 
@@ -34,10 +36,15 @@ pub use error::Error;
 pub use handshake::{initiate, respond, Session};
 pub use identity::{verify, LocalSigner, NodeId, Signer};
 pub use limits::RateLimit;
-pub use node::{ChannelConfig, Event, Node, NodeConfig};
+pub use node::{ChannelConfig, Event, Node, NodeConfig, PeersConfig};
+pub use peers::record::PeerRecord;
+pub use peers::store::{Backoff, Inserted, PeerStore};
+pub use relay::RelayConfig;
+#[cfg(feature = "relay-server")]
+pub use relay::server::RelayServerConfig;
 pub use record::{RecordReader, RecordWriter, RekeyLimits};
 pub use reqres::{Refusal, Responder, MAX_REQRES_BODY};
-pub use tcp::{dial, dial_with, Connection, Listener, TcpConfig};
+pub use tcp::{dial, dial_with, BoxRead, BoxWrite, Connection, Listener, TcpConfig};
 
 /// Suite 1: ML-KEM-1024 + ML-DSA-87 + HKDF-SHA-512 + ChaCha20-Poly1305.
 pub const SUITE_V1: u8 = 1;

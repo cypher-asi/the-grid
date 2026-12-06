@@ -6,7 +6,7 @@ mod listener;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{lookup_host, TcpStream};
 
 use crate::addr::{Addr, Host};
@@ -68,20 +68,40 @@ impl TcpConfig {
     }
 }
 
+/// The receiving byte stream under a [`Connection`] (TCP or a relayed
+/// circuit).
+pub type BoxRead = Box<dyn AsyncRead + Send + Unpin>;
+/// The sending byte stream under a [`Connection`].
+pub type BoxWrite = Box<dyn AsyncWrite + Send + Unpin>;
+
 /// An authenticated, encrypted connection to one peer.
 pub struct Connection {
-    reader: RecordReader<OwnedReadHalf>,
-    writer: RecordWriter<OwnedWriteHalf>,
+    reader: RecordReader<BoxRead>,
+    writer: RecordWriter<BoxWrite>,
     peer: NodeId,
     peer_key: Vec<u8>,
     remote: SocketAddr,
+    relay: Option<NodeId>,
 }
 
 impl Connection {
     fn new(stream: TcpStream, session: Session, remote: SocketAddr, rekey: RekeyLimits) -> Self {
+        let (r, w) = stream.into_split();
+        Self::from_parts(session, Box::new(r), Box::new(w), remote, rekey, None)
+    }
+
+    /// Wrap a finished handshake over any byte stream. `relay` is the relay
+    /// carrying the stream, if any; `remote` is then the relay's address.
+    pub(crate) fn from_parts(
+        session: Session,
+        r: BoxRead,
+        w: BoxWrite,
+        remote: SocketAddr,
+        rekey: RekeyLimits,
+        relay: Option<NodeId>,
+    ) -> Self {
         let peer = session.peer();
         let peer_key = session.peer_key().to_vec();
-        let (r, w) = stream.into_split();
         let (reader, writer) = session.into_records(r, w, rekey);
         Self {
             reader,
@@ -89,7 +109,13 @@ impl Connection {
             peer,
             peer_key,
             remote,
+            relay,
         }
+    }
+
+    /// The relay carrying this connection, if it is relayed.
+    pub fn relay(&self) -> Option<NodeId> {
+        self.relay
     }
 
     /// Send one message (at most [`crate::MAX_MESSAGE`] bytes).
@@ -118,7 +144,7 @@ impl Connection {
     }
 
     /// Split into independent receiving and sending halves.
-    pub fn into_split(self) -> (RecordReader<OwnedReadHalf>, RecordWriter<OwnedWriteHalf>) {
+    pub fn into_split(self) -> (RecordReader<BoxRead>, RecordWriter<BoxWrite>) {
         (self.reader, self.writer)
     }
 }

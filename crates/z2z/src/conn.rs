@@ -15,7 +15,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, Notify};
 use tokio::task::JoinSet;
 
@@ -26,7 +25,7 @@ use crate::identity::NodeId;
 use crate::limits::{lock, FifoMap};
 use crate::record::{RecordReader, RecordWriter};
 use crate::reqres::ReqresState;
-use crate::tcp::Connection;
+use crate::tcp::{BoxRead, BoxWrite, Connection};
 use crate::{PROTO_CHANNEL, PROTO_CONTROL, PROTO_PEERS, PROTO_RELAY, PROTO_REQRES};
 
 /// Control body: keepalive.
@@ -58,6 +57,9 @@ pub(crate) struct ConnInner {
     pub(crate) peer: NodeId,
     pub(crate) peer_key: Arc<[u8]>,
     pub(crate) remote: SocketAddr,
+    /// The relay carrying this connection, if relayed (`remote` is then
+    /// the relay's address).
+    pub(crate) relay: Option<NodeId>,
     /// Whether this node dialed.
     pub(crate) outbound: bool,
     /// Whether the application has been told this peer is connected through
@@ -122,8 +124,8 @@ pub(crate) struct ConnLimits {
 
 /// The owned halves and queue ends, consumed by [`spawn_io`].
 pub(crate) struct ConnIo {
-    reader: RecordReader<OwnedReadHalf>,
-    writer: RecordWriter<OwnedWriteHalf>,
+    reader: RecordReader<BoxRead>,
+    writer: RecordWriter<BoxWrite>,
     rx: mpsc::Receiver<Outbound>,
     limits: ConnLimits,
 }
@@ -132,6 +134,8 @@ pub(crate) struct ConnIo {
 pub(crate) struct Inbound {
     pub(crate) reqres: mpsc::Receiver<Vec<u8>>,
     pub(crate) channel: mpsc::Receiver<Vec<u8>>,
+    pub(crate) peers: mpsc::Receiver<Vec<u8>>,
+    pub(crate) relay: mpsc::Receiver<Vec<u8>>,
 }
 
 /// Wrap an authenticated connection.
@@ -144,6 +148,7 @@ pub(crate) fn new(
     let peer = conn.peer();
     let peer_key: Arc<[u8]> = conn.peer_key().into();
     let remote = conn.remote_addr();
+    let relay = conn.relay();
     let (reader, writer) = conn.into_split();
     let (tx, rx) = mpsc::channel(limits.outbound_queue);
     let handle = Arc::new(ConnInner {
@@ -151,6 +156,7 @@ pub(crate) fn new(
         peer,
         peer_key,
         remote,
+        relay,
         outbound,
         active: AtomicBool::new(false),
         tx,
@@ -171,13 +177,22 @@ pub(crate) fn new(
 pub(crate) fn spawn_io(set: &mut JoinSet<Result<(), Error>>, io: ConnIo, local: NodeId) -> Inbound {
     let (reqres_tx, reqres) = mpsc::channel(io.limits.inbound_queue);
     let (channel_tx, channel) = mpsc::channel(io.limits.inbound_queue);
+    let (peers_tx, peers) = mpsc::channel(io.limits.inbound_queue);
+    let (relay_tx, relay) = mpsc::channel(io.limits.inbound_queue);
     let routes = Routes {
         reqres: reqres_tx,
         channel: channel_tx,
+        peers: peers_tx,
+        relay: relay_tx,
     };
     set.spawn(read_loop(io.reader, io.limits.idle_timeout, routes));
     set.spawn(write_loop(io.writer, io.rx, local, io.limits.keepalive));
-    Inbound { reqres, channel }
+    Inbound {
+        reqres,
+        channel,
+        peers,
+        relay,
+    }
 }
 
 /// Wait until any task of the group ends or the connection is killed, then
@@ -193,10 +208,12 @@ pub(crate) async fn supervise(mut set: JoinSet<Result<(), Error>>, handle: &Conn
 struct Routes {
     reqres: mpsc::Sender<Vec<u8>>,
     channel: mpsc::Sender<Vec<u8>>,
+    peers: mpsc::Sender<Vec<u8>>,
+    relay: mpsc::Sender<Vec<u8>>,
 }
 
 async fn read_loop(
-    mut reader: RecordReader<OwnedReadHalf>,
+    mut reader: RecordReader<BoxRead>,
     idle: Duration,
     routes: Routes,
 ) -> Result<(), Error> {
@@ -212,8 +229,8 @@ async fn read_loop(
             },
             PROTO_REQRES => &routes.reqres,
             PROTO_CHANNEL => &routes.channel,
-            // Reserved for the peers and relay steps: ignored until then.
-            PROTO_PEERS | PROTO_RELAY => continue,
+            PROTO_PEERS => &routes.peers,
+            PROTO_RELAY => &routes.relay,
             _ => return Err(Error::Protocol("unknown protocol number")),
         };
         queue.send(body).await.map_err(|_| Error::Closed)?;
@@ -221,7 +238,7 @@ async fn read_loop(
 }
 
 async fn write_loop(
-    mut writer: RecordWriter<OwnedWriteHalf>,
+    mut writer: RecordWriter<BoxWrite>,
     mut rx: mpsc::Receiver<Outbound>,
     local: NodeId,
     keepalive: Duration,

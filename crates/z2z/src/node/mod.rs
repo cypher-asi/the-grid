@@ -18,9 +18,12 @@ use crate::error::Error;
 use crate::identity::{NodeId, Signer};
 use crate::limits::{lock, BanKey, BanTable};
 use crate::reqres::Responder;
-use crate::tcp::{dial_with, Listener};
+use crate::peers::record::PeerRecord;
+use crate::peers::store::{Inserted, PeerStore};
+use crate::relay::RelayState;
+use crate::tcp::{dial_with, Connection, Listener};
 
-pub use config::{ChannelConfig, NodeConfig, MAX_LISTEN_ADDRS};
+pub use config::{ChannelConfig, NodeConfig, PeersConfig, MAX_BOOTSTRAP, MAX_LISTEN_ADDRS};
 
 /// Something that happened on the node.
 #[derive(Debug)]
@@ -80,6 +83,13 @@ pub(crate) struct Shared {
     /// Lock order: `channels.subs`, then `peers`, then `bans`.
     peers: Mutex<std::collections::HashMap<NodeId, ConnHandle>>,
     bans: Mutex<BanTable>,
+    /// Known peer records and dial backoff.
+    pub(crate) store: Mutex<PeerStore>,
+    /// This node's signed record.
+    pub(crate) own: Mutex<PeerRecord>,
+    /// Direct addresses advertised in the record.
+    pub(crate) advertised: Vec<Addr>,
+    pub(crate) relay: RelayState,
     next_conn_id: AtomicU64,
     closed: AtomicBool,
 }
@@ -116,9 +126,16 @@ impl Shared {
         let until = now + self.config.ban_duration;
         let mut bans = lock(&self.bans);
         bans.ban(BanKey::Node(conn.peer), until, now);
-        bans.ban(BanKey::Ip(conn.remote.ip()), until, now);
+        if conn.relay.is_none() {
+            bans.ban(BanKey::Ip(conn.remote.ip()), until, now);
+        }
         drop(bans);
         conn.kill();
+    }
+
+    /// Connected peers.
+    pub(crate) fn peer_count(&self) -> usize {
+        lock(&self.peers).len()
     }
 
     pub(crate) fn is_banned(&self, peer: &NodeId, ip: Option<std::net::IpAddr>) -> bool {
@@ -150,9 +167,27 @@ impl Node {
             listeners
                 .push(Listener::bind_with(*addr, Arc::clone(&signer), config.tcp.clone()).await?);
         }
+        let local_addrs: Vec<Addr> = listeners
+            .iter()
+            .map(|l| Addr::Direct {
+                node: local,
+                host: Host::Ip(l.local_addr().ip()),
+                port: l.local_addr().port(),
+            })
+            .collect();
+        let advertised = crate::peers::advertised(&config, local, &local_addrs);
+        let seq = config.clock.now_ms();
+        let own = PeerRecord::sign(signer.as_ref(), advertised.clone(), seq)?;
         let shared = Arc::new(Shared {
             channels: ChannelState::new(&config.channel),
             bans: Mutex::new(BanTable::new(config.max_bans)),
+            store: Mutex::new(PeerStore::new(
+                config.peers.store_capacity,
+                config.peers.backoff,
+            )),
+            own: Mutex::new(own),
+            advertised,
+            relay: RelayState::new(&config.relay),
             config,
             local,
             local_key,
@@ -162,18 +197,11 @@ impl Node {
             next_conn_id: AtomicU64::new(0),
             closed: AtomicBool::new(false),
         });
-        let local_addrs = listeners
-            .iter()
-            .map(|l| Addr::Direct {
-                node: local,
-                host: Host::Ip(l.local_addr().ip()),
-                port: l.local_addr().port(),
-            })
-            .collect();
-        let accept_tasks = listeners
+        let mut accept_tasks: Vec<JoinHandle<()>> = listeners
             .into_iter()
             .map(|l| tokio::spawn(peers::accept_loop(Arc::clone(&shared), l)))
             .collect();
+        accept_tasks.push(tokio::spawn(crate::peers::maintain(Arc::clone(&shared))));
         Ok(Node {
             shared,
             events: tokio::sync::Mutex::new(events_rx),
@@ -193,8 +221,9 @@ impl Node {
         self.local_addrs.clone()
     }
 
-    /// Connect to `addr` unless already connected to its node. Relayed
-    /// addresses are not supported yet. A failure is also reported as
+    /// Connect to `addr` unless already connected to its node. A relayed
+    /// address connects to the relay first (if needed) and runs the
+    /// handshake end to end through it. A failure is also reported as
     /// [`Event::DialFailed`] (best effort).
     pub async fn dial(&self, addr: &Addr) -> Result<NodeId, Error> {
         let res = self.dial_inner(addr).await;
@@ -208,32 +237,46 @@ impl Node {
     }
 
     async fn dial_inner(&self, addr: &Addr) -> Result<NodeId, Error> {
-        let shared = &self.shared;
-        if let Addr::Relayed { .. } = addr {
-            return Err(Error::Unsupported(
-                "relayed addresses are unsupported until the relay step",
-            ));
+        dial_addr(&self.shared, addr).await
+    }
+
+    /// Reserve a slot on the relay at `relay_addr` (a direct address),
+    /// connecting to it if needed. Returns this node's relayed address,
+    /// which is also added to its peer record. Peers dial that address to
+    /// reach this node through the relay; the reservation lasts until the
+    /// relay's TTL or until the connection to the relay closes (call again
+    /// to renew).
+    pub async fn reserve(&self, relay_addr: &Addr) -> Result<Addr, Error> {
+        crate::relay::reserve(&self.shared, relay_addr).await
+    }
+
+    /// This node's current signed peer record.
+    pub fn local_record(&self) -> PeerRecord {
+        lock(&self.shared.own).clone()
+    }
+
+    /// Stored peer records (at most the store capacity).
+    pub fn known_peers(&self) -> Vec<PeerRecord> {
+        lock(&self.shared.store).records().cloned().collect()
+    }
+
+    /// Add a verified record learned out of band.
+    pub fn add_peer_record(&self, record: PeerRecord) -> Inserted {
+        if record.node_id() == self.shared.local {
+            return Inserted::Stale;
         }
-        let node = addr.node();
-        if node == shared.local {
-            return Err(Error::Config("cannot dial this node itself"));
-        }
-        if shared.is_banned(&node, None) {
-            return Err(Error::Banned(node));
-        }
-        if shared.conn(&node).is_some() {
-            return Ok(node);
-        }
-        if peers::outbound_count(shared) >= shared.config.max_outbound {
-            return Err(Error::Limit("outbound connections"));
-        }
-        let conn = dial_with(addr, shared.signer.as_ref(), &shared.config.tcp).await?;
-        match peers::admit(shared, conn, true) {
-            Ok(()) => Ok(node),
-            // Simultaneous dial: the connection kept is the other one.
-            Err(_) if shared.conn(&node).is_some() => Ok(node),
-            Err(e) => Err(e),
-        }
+        lock(&self.shared.store).insert(record)
+    }
+
+    /// Ask a connected peer for its known peer records.
+    pub fn request_peers(&self, peer: &NodeId) -> Result<(), Error> {
+        let conn = self.shared.conn(peer).ok_or(Error::NotConnected(*peer))?;
+        conn.tx
+            .try_send(crate::conn::Outbound::Message {
+                protocol: crate::PROTO_PEERS,
+                body: crate::peers::request_message(),
+            })
+            .map_err(|_| Error::Limit("outbound queue"))
     }
 
     /// Connected peers.
@@ -261,6 +304,64 @@ impl Node {
             None => std::future::pending().await,
         }
     }
+}
+
+/// Dial `addr` (direct or relayed) and admit the connection.
+pub(crate) async fn dial_addr(shared: &Arc<Shared>, addr: &Addr) -> Result<NodeId, Error> {
+    if let Addr::Relayed { .. } = addr {
+        let node = addr.node();
+        precheck(shared, node)?;
+        if shared.conn(&node).is_some() {
+            return Ok(node);
+        }
+        return match crate::relay::dial_relayed(shared, addr).await {
+            Err(_) if shared.conn(&node).is_some() => Ok(node),
+            r => r,
+        };
+    }
+    dial_direct(shared, addr).await
+}
+
+fn precheck(shared: &Shared, node: NodeId) -> Result<(), Error> {
+    if node == shared.local {
+        return Err(Error::Config("cannot dial this node itself"));
+    }
+    if shared.is_banned(&node, None) {
+        return Err(Error::Banned(node));
+    }
+    if peers::outbound_count(shared) >= shared.config.max_outbound {
+        return Err(Error::Limit("outbound connections"));
+    }
+    Ok(())
+}
+
+/// Dial a direct address and admit the connection.
+pub(crate) async fn dial_direct(shared: &Arc<Shared>, addr: &Addr) -> Result<NodeId, Error> {
+    let node = addr.node();
+    if node == shared.local {
+        return Err(Error::Config("cannot dial this node itself"));
+    }
+    if shared.is_banned(&node, None) {
+        return Err(Error::Banned(node));
+    }
+    if shared.conn(&node).is_some() {
+        return Ok(node);
+    }
+    if peers::outbound_count(shared) >= shared.config.max_outbound {
+        return Err(Error::Limit("outbound connections"));
+    }
+    let conn = dial_with(addr, shared.signer.as_ref(), &shared.config.tcp).await?;
+    match peers::admit(shared, conn, true) {
+        Ok(()) => Ok(node),
+        // Simultaneous dial: the connection kept is the other one.
+        Err(_) if shared.conn(&node).is_some() => Ok(node),
+        Err(e) => Err(e),
+    }
+}
+
+/// Admit an authenticated connection (used by the relay client).
+pub(crate) fn admit_conn(shared: &Arc<Shared>, conn: Connection, outbound: bool) -> Result<(), Error> {
+    peers::admit(shared, conn, outbound)
 }
 
 impl Drop for Node {
