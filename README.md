@@ -61,13 +61,12 @@ Two ZODE applications ship in this workspace:
 
 ### Quick Start
 
-Clone the [zid](https://github.com/cypher-asi/zid) repo first — it must sit **next to** the `the-grid` directory:
-
 ```sh
-git clone https://github.com/cypher-asi/zid
 git clone https://github.com/cypher-asi/the-grid && cd the-grid
 cargo build
 ```
+
+The [zid](https://github.com/cypher-asi/zid) crate is fetched by cargo from GitHub, pinned to a commit in the workspace `Cargo.toml`.
 
 See [Run a ZODE](docs/run-a-zode.md) for full node setup and [Run a Relay](docs/run-a-relay.md) for relay hosting and operations.
 
