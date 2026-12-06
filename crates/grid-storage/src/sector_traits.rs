@@ -2,6 +2,9 @@ use grid_core::{ProgramId, SectorId};
 
 use crate::StorageError;
 
+/// Key-value pairs returned by [`SectorStore::kv_prefix_scan`].
+pub type KvEntries = Vec<(Vec<u8>, Vec<u8>)>;
+
 /// Statistics for the sector column family.
 #[derive(Debug, Clone, Default)]
 pub struct SectorStorageStats {
@@ -160,7 +163,7 @@ pub trait SectorStore {
         _program_id: &ProgramId,
         _prefix: &[u8],
         _max_entries: u32,
-    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, StorageError> {
+    ) -> Result<KvEntries, StorageError> {
         Err(StorageError::Unsupported("kv_prefix_scan".into()))
     }
 }

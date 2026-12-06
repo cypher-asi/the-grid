@@ -2,7 +2,7 @@ use grid_core::{ProgramId, SectorId};
 
 use crate::error::StorageError;
 use crate::rocks::{RocksStorage, CF_PROOFS, CF_SECTORS, CF_SERVICE_KV, CF_WRITERS};
-use crate::sector_traits::{SectorStorageStats, SectorStore};
+use crate::sector_traits::{KvEntries, SectorStorageStats, SectorStore};
 
 const PID_LEN: usize = 32;
 const SID_LEN: usize = 32;
@@ -192,7 +192,7 @@ impl SectorStore for RocksStorage {
         program_id: &ProgramId,
         prefix: &[u8],
         max_entries: u32,
-    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, StorageError> {
+    ) -> Result<KvEntries, StorageError> {
         let cf = self.cf_handle(CF_SERVICE_KV)?;
         let db_prefix = build_kv_key(program_id, prefix);
         let iter = self.db().prefix_iterator_cf(cf, &db_prefix);

@@ -8,7 +8,6 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 grid-core = { path = "../../grid-core" }
-grid-crypto = { path = "../../grid-crypto" }
 grid-service = { path = "../../grid-service" }
 grid-programs-zephyr = { path = "../../grid-programs/zephyr" }
 grid-proof-stark = { path = "../../grid-proof-stark" }

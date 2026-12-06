@@ -445,15 +445,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "atomic-polyfill"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cf2bce30dfe09ef0bfaef228b9d414faaf7e563035494d7fe092dba54b300f4"
-dependencies = [
- "critical-section",
-]
-
-[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -729,12 +720,6 @@ dependencies = [
  "quote",
  "syn 2.0.117",
 ]
-
-[[package]]
-name = "byteorder"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
 
 [[package]]
 name = "byteorder-lite"
@@ -1166,12 +1151,6 @@ checksum = "9481c1c90cbf2ac953f07c8d4a58aa3945c425b7185c9154d67a65e4230da511"
 dependencies = [
  "cfg-if",
 ]
-
-[[package]]
-name = "critical-section"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
 
 [[package]]
 name = "crossbeam-deque"
@@ -2228,13 +2207,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "grid-programs-zfs"
-version = "0.2.0"
-dependencies = [
- "grid-core",
-]
-
-[[package]]
 name = "grid-programs-zid"
 version = "0.2.0"
 dependencies = [
@@ -2270,7 +2242,6 @@ dependencies = [
  "p3-keccak",
  "p3-koala-bear",
  "p3-matrix",
- "p3-maybe-rayon",
  "p3-merkle-tree",
  "p3-poseidon2",
  "p3-poseidon2-air",
@@ -2324,9 +2295,7 @@ dependencies = [
  "grid-net",
  "grid-programs-interlink",
  "grid-programs-zid",
- "grid-proof",
  "grid-proof-stark",
- "rand_core 0.6.4",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
@@ -2392,7 +2361,6 @@ dependencies = [
  "axum",
  "dashmap",
  "grid-core",
- "grid-crypto",
  "grid-programs-zephyr",
  "grid-proof-stark",
  "grid-service",
@@ -2414,12 +2382,8 @@ dependencies = [
 name = "grid-storage"
 version = "0.2.0"
 dependencies = [
- "ciborium",
  "grid-core",
  "rocksdb",
- "serde",
- "serde_bytes",
- "sha2",
  "tempfile",
  "thiserror 2.0.18",
 ]
@@ -2434,15 +2398,6 @@ dependencies = [
  "crunchy",
  "num-traits",
  "zerocopy",
-]
-
-[[package]]
-name = "hash32"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0c35f58762feb77d74ebe43bdbc3210f09be9fe6742234d573bacc26ed92b67"
-dependencies = [
- "byteorder",
 ]
 
 [[package]]
@@ -2469,20 +2424,6 @@ dependencies = [
  "allocator-api2",
  "equivalent",
  "foldhash 0.2.0",
-]
-
-[[package]]
-name = "heapless"
-version = "0.7.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cdc6457c0eb62c71aac4bc17216026d8410337c4126773b9c5daba343f17964f"
-dependencies = [
- "atomic-polyfill",
- "hash32",
- "rustc_version",
- "serde",
- "spin 0.9.9",
- "stable_deref_trait",
 ]
 
 [[package]]
@@ -3871,7 +3812,7 @@ dependencies = [
  "p3-matrix",
  "p3-maybe-rayon",
  "p3-util",
- "spin 0.12.3",
+ "spin",
  "tracing",
 ]
 
@@ -3908,7 +3849,7 @@ dependencies = [
  "p3-util",
  "rand 0.10.4",
  "serde",
- "spin 0.12.3",
+ "spin",
  "thiserror 2.0.18",
  "tracing",
 ]
@@ -3991,7 +3932,7 @@ dependencies = [
  "p3-util",
  "rand 0.10.4",
  "serde",
- "spin 0.12.3",
+ "spin",
  "thiserror 2.0.18",
  "tracing",
 ]
@@ -4015,7 +3956,7 @@ dependencies = [
  "p3-util",
  "rand 0.10.4",
  "serde",
- "spin 0.12.3",
+ "spin",
  "tracing",
 ]
 
@@ -4394,7 +4335,6 @@ dependencies = [
  "cobs",
  "embedded-io 0.4.0",
  "embedded-io 0.6.1",
- "heapless",
  "serde",
 ]
 
@@ -5162,15 +5102,6 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "spin"
-version = "0.9.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
-dependencies = [
- "lock_api",
 ]
 
 [[package]]
@@ -7122,18 +7053,14 @@ dependencies = [
  "egui-phosphor",
  "egui_extras",
  "grid-core",
- "grid-crypto",
  "grid-net",
  "grid-programs-zephyr",
- "grid-service",
  "grid-services-zephyr",
  "grid-storage",
  "hex",
  "image",
  "rand 0.8.8",
- "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "tokio",
  "tracing",
@@ -7271,7 +7198,6 @@ version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum",
- "ciborium",
  "grid-core",
  "grid-crypto",
  "grid-net",
@@ -7290,7 +7216,6 @@ dependencies = [
  "serde",
  "serde_bytes",
  "serde_json",
- "subtle",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -7341,12 +7266,9 @@ dependencies = [
  "crossterm",
  "grid-core",
  "grid-net",
- "grid-programs-interlink",
- "grid-programs-zid",
  "grid-storage",
  "ratatui",
  "tokio",
- "tracing",
  "tracing-subscriber",
  "zode",
 ]

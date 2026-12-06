@@ -26,8 +26,6 @@ thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_bytes = "0.11"
-ciborium = "0.2"
-subtle = "2.6"
 zid = { workspace = true }
 
 [dev-dependencies]

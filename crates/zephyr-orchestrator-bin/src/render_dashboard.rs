@@ -435,7 +435,7 @@ fn render_activity_feed(app: &mut OrchestratorApp, ui: &mut egui::Ui, state: &Ap
         let pointer_in_feed = ui.input(|i| {
             i.pointer
                 .hover_pos()
-                .map_or(false, |pos| feed_rect.contains(pos))
+                .is_some_and(|pos| feed_rect.contains(pos))
         });
 
         if pointer_in_feed {
@@ -551,7 +551,7 @@ fn render_block_entry(ui: &mut egui::Ui, block: &crate::state::RecentBlock) {
 
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new(format!("{:.16}...", &block.block_hash_hex))
+                    egui::RichText::new(format!("{:.16}...", block.block_hash_hex))
                         .size(font_size::TINY)
                         .color(colors::TEXT_MUTED),
                 );
