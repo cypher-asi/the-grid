@@ -204,6 +204,19 @@ pub enum GossipRejectReason {
     ProofVerificationFailed { detail: String },
     /// The program is at its per-program storage quota.
     QuotaExceeded { used: u64, max: u64 },
+    /// The append carries no writer signature.
+    WriterMissing,
+    /// The writer key or signature is malformed or does not verify.
+    WriterSignatureInvalid,
+    /// The program's write policy does not let this writer write here.
+    WriterNotAllowed,
+    /// The program does not allow the append's channel mode.
+    ModeNotAllowed,
+    /// A public entry carries a shape proof; public entries are checked
+    /// against the field schema instead.
+    ProofNotAllowed,
+    /// A public entry does not match the program's schema or record format.
+    SchemaViolation { detail: String },
     /// Writing to storage failed.
     StorageError { detail: String },
 }
@@ -228,6 +241,12 @@ impl fmt::Display for GossipRejectReason {
                     "program storage quota exceeded ({used} of {max} bytes used)"
                 )
             }
+            Self::WriterMissing => write!(f, "writer signature missing"),
+            Self::WriterSignatureInvalid => write!(f, "writer signature invalid"),
+            Self::WriterNotAllowed => write!(f, "writer not allowed by write policy"),
+            Self::ModeNotAllowed => write!(f, "channel mode not allowed"),
+            Self::ProofNotAllowed => write!(f, "public entry carries a shape proof"),
+            Self::SchemaViolation { detail } => write!(f, "schema violation: {detail}"),
             Self::StorageError { detail } => write!(f, "storage error: {detail}"),
         }
     }
