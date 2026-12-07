@@ -32,12 +32,25 @@ pub enum ChannelKeyError {
     /// The record's creator key does not decode.
     #[error("channel key record: invalid creator key: {0}")]
     InvalidCreatorKey(zid::CryptoError),
+    /// The caller's machine key differs from the signed record's creator.
+    #[error("channel key record: creator key mismatch")]
+    CreatorMismatch,
     /// The caller holds no envelope in this record.
     #[error("not a member of this channel")]
     NotAMember,
     /// Wrapping or unwrapping an envelope failed.
     #[error("channel key envelope: {0}")]
     Envelope(#[from] grid_crypto::CryptoError),
+}
+
+/// Decode a published machine key, dropping the unauthenticated capabilities
+/// and epoch in the legacy encoding. New records use `MachinePublicKey::to_bytes`.
+pub fn read_machine_public_key(bytes: &[u8]) -> Result<MachinePublicKey, zid::CryptoError> {
+    if bytes.first() == Some(&zid::MachinePublicKeyV1::VERSION) {
+        zid::MachinePublicKeyV1::from_bytes(bytes).map(zid::MachinePublicKeyV1::into_key)
+    } else {
+        MachinePublicKey::from_bytes(bytes)
+    }
 }
 
 /// The published key material of one encrypted channel.
@@ -77,11 +90,19 @@ impl ChannelKeyRecord {
     /// Fingerprint of the creator key; it must equal the record append's
     /// writer.
     pub fn creator_fingerprint(&self) -> Result<Fingerprint, ChannelKeyError> {
-        Ok(self.creator_public_key()?.fingerprint())
+        let key = self.creator_public_key()?;
+        Ok(
+            if self.creator_key.first() == Some(&zid::MachinePublicKeyV1::VERSION) {
+                key.fingerprint_v2()
+            } else {
+                key.fingerprint()
+            },
+        )
     }
 
-    fn creator_public_key(&self) -> Result<MachinePublicKey, ChannelKeyError> {
-        MachinePublicKey::from_bytes(&self.creator_key).map_err(ChannelKeyError::InvalidCreatorKey)
+    /// Creator key without legacy metadata. Authenticate the record before use.
+    pub fn creator_public_key(&self) -> Result<MachinePublicKey, ChannelKeyError> {
+        read_machine_public_key(&self.creator_key).map_err(ChannelKeyError::InvalidCreatorKey)
     }
 
     /// Encode to canonical CBOR.
@@ -131,6 +152,16 @@ pub fn create_channel_key(
     Ok((key, record))
 }
 
+fn addressed_to(key: &MachinePublicKey) -> impl Fn(&KeyEnvelopeEntry) -> bool {
+    let current = key.fingerprint();
+    let historical = key.fingerprint_v2();
+    move |envelope| match envelope.suite {
+        grid_crypto::ENVELOPE_SUITE_V2 => envelope.recipient == historical,
+        grid_crypto::ENVELOPE_SUITE_V3 => envelope.recipient == current,
+        _ => false,
+    }
+}
+
 /// Wrap the channel key to more members; existing members are skipped.
 pub fn add_members<'a>(
     record: &mut ChannelKeyRecord,
@@ -139,19 +170,19 @@ pub fn add_members<'a>(
     creator: &MachineKeyPair,
     members: impl IntoIterator<Item = &'a MachinePublicKey>,
 ) -> Result<(), ChannelKeyError> {
+    let creator_key = creator.public_key();
+    if creator_key != record.creator_public_key()? {
+        return Err(ChannelKeyError::CreatorMismatch);
+    }
     let context = wrap_context(&record.channel_id);
     for member in members {
-        let fingerprint = member.fingerprint();
-        if record
-            .envelopes
-            .iter()
-            .any(|e| e.recipient_fingerprint() == fingerprint)
-        {
+        if record.envelopes.iter().any(addressed_to(member)) {
             continue;
         }
         let envelope = wrap_sector_key(key, creator, member, program_id, &context)?;
         record.envelopes.push(envelope);
     }
+    record.creator_key = creator_key.to_bytes();
     Ok(())
 }
 
@@ -163,11 +194,12 @@ pub fn open_channel_key(
     me: &MachineKeyPair,
 ) -> Result<SectorKey, ChannelKeyError> {
     let creator = record.creator_public_key()?;
-    let mine = me.public_key().fingerprint();
+    let mine = me.public_key();
+    let is_mine = addressed_to(&mine);
     let envelope = record
         .envelopes
         .iter()
-        .find(|e| e.recipient_fingerprint() == mine)
+        .find(|e| is_mine(e))
         .ok_or(ChannelKeyError::NotAMember)?;
     let context = wrap_context(&record.channel_id);
     Ok(unwrap_sector_key(

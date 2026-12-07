@@ -42,9 +42,17 @@ pub fn latest_channel_key_record_by(
     channel_id: &ChannelId,
     creator: &Fingerprint,
 ) -> Option<ChannelKeyRecord> {
+    // A persisted v2 pin names only the signing key. Resolve it once in
+    // log order, then rank records for that full (signing + KEM) key only.
+    let mut full_pin = (creator.version() == zid::FingerprintVersion::V3).then_some(*creator);
     pick_latest(
-        valid_records(entries, program_id, sector_id, channel_id)
-            .filter(|(writer, _)| writer == creator),
+        valid_records(entries, program_id, sector_id, channel_id).filter(|(key, _)| {
+            let current = key.fingerprint();
+            if full_pin.is_none() && key.fingerprint_v2() == *creator {
+                full_pin = Some(current);
+            }
+            full_pin == Some(current)
+        }),
     )
 }
 
@@ -58,32 +66,48 @@ pub fn first_channel_key_creator(
 ) -> Option<Fingerprint> {
     valid_records(entries, program_id, sector_id, channel_id)
         .next()
-        .map(|(writer, _)| writer)
+        .map(|(writer, _)| writer.fingerprint())
 }
 
-/// The records that count, with their (verified) writer, in log order.
+/// The records that count, with the creator key bound by the signed entry.
 fn valid_records<'a>(
     entries: &'a [(Vec<u8>, Option<WriterSignature>)],
     program_id: &'a ProgramId,
     sector_id: &'a SectorId,
     channel_id: &'a ChannelId,
-) -> impl Iterator<Item = (Fingerprint, ChannelKeyRecord)> + 'a {
+) -> impl Iterator<Item = (zid::MachinePublicKey, ChannelKeyRecord)> + 'a {
     entries.iter().filter_map(move |(entry, writer)| {
         let writer = writer.as_ref()?;
-        let fingerprint =
-            grid_crypto::verify_append(writer, program_id, sector_id, ChannelMode::Public, entry)
-                .ok()?;
+        let verified = grid_crypto::verify_append_writer(
+            writer,
+            program_id,
+            sector_id,
+            ChannelMode::Public,
+            entry,
+        )
+        .ok()?;
         let record = ChannelKeyRecord::decode_canonical(entry).ok()?;
         if record.channel_id != *channel_id {
             return None;
         }
-        let creator = record.creator_fingerprint().ok()?;
-        (creator == fingerprint).then_some((fingerprint, record))
+        // The append covers creator_key in the entry. A legacy writer proves
+        // only its signing-key address; pin the full key from that signed
+        // entry, not a v3 address inferred from the legacy writer header.
+        let key = record.creator_public_key().ok()?;
+        let expected = match verified.fingerprint().version() {
+            zid::FingerprintVersion::V2
+                if record.creator_key.first() == Some(&zid::MachinePublicKeyV1::VERSION) =>
+            {
+                key.fingerprint_v2()
+            }
+            _ => key.fingerprint(),
+        };
+        (expected == verified.fingerprint()).then_some((key, record))
     })
 }
 
 fn pick_latest(
-    records: impl Iterator<Item = (Fingerprint, ChannelKeyRecord)>,
+    records: impl Iterator<Item = (zid::MachinePublicKey, ChannelKeyRecord)>,
 ) -> Option<ChannelKeyRecord> {
     let rank = |r: &ChannelKeyRecord| (r.key_epoch, r.envelopes.len());
     let mut best: Option<ChannelKeyRecord> = None;
@@ -104,7 +128,7 @@ mod tests {
 
     fn machine(seed: u8) -> MachineKeyPair {
         derive_machine_keypair_from_seed(
-            [seed; 32],
+            &[seed; 32],
             IdentityId::new([seed; 16]),
             MachineId::new([seed; 16]),
             0,
@@ -231,13 +255,12 @@ mod tests {
         let entries = [signed(&genuine, &alice), signed(&impostor, &mallory)];
         let creator = first_channel_key_creator(&entries, &pid(), &sid(), &channel());
         assert!(creator == Some(alice.public_key().fingerprint()));
-        let pinned = latest_channel_key_record_by(
-            &entries,
-            &pid(),
-            &sid(),
-            &channel(),
-            &alice.public_key().fingerprint(),
-        );
-        assert_eq!(pinned, Some(genuine));
+        for pin in [
+            alice.public_key().fingerprint(),
+            alice.public_key().fingerprint_v2(),
+        ] {
+            let pinned = latest_channel_key_record_by(&entries, &pid(), &sid(), &channel(), &pin);
+            assert_eq!(pinned.as_ref(), Some(&genuine));
+        }
     }
 }

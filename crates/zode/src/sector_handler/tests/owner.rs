@@ -36,8 +36,12 @@ fn owner_handler(storage: &Arc<RocksStorage>) -> Handler {
 }
 
 fn record(owner: &IdentitySigningKey) -> Vec<u8> {
+    record_at(owner, owner.did())
+}
+
+fn record_at(owner: &IdentitySigningKey, owner_did: String) -> Vec<u8> {
     ZidMessage {
-        owner_did: owner.did(),
+        owner_did,
         display_name: Some("Alice".into()),
         owner_key: owner.verifying_key().to_bytes(),
         timestamp_ms: 1,
@@ -121,13 +125,65 @@ fn record_in_another_sector_or_naming_another_owner_is_rejected() {
 }
 
 #[test]
+fn owner_record_address_and_writer_version_must_agree() {
+    let (storage, _dir) = open_storage();
+    let h = owner_handler(&storage);
+    let node = grid_net::NodeKey::from_seed(&[7; 32]);
+    let alice = IdentitySigningKey::from_seed(node.seed());
+    let old = alice.fingerprint_v2().to_did();
+    let current = alice.did();
+
+    for legacy in [false, true] {
+        for address in [&old, &current] {
+            for claimed in [&old, &current] {
+                let mut append = Append::signed(
+                    &alice,
+                    zid_pid(),
+                    sector_id_for_owner(address),
+                    ChannelMode::Public,
+                    &record_at(&alice, claimed.clone()),
+                );
+                if legacy {
+                    // Pre-.5 writers signed the unframed append in the empty context.
+                    let bytes = grid_core::append_signing_bytes(
+                        &append.program_id,
+                        &append.sector_id,
+                        append.mode,
+                        &append.entry,
+                    );
+                    let raw = node.sign(&bytes).unwrap();
+                    append.writer = Some(WriterSignature {
+                        key: alice.verifying_key().to_bytes(),
+                        signature: [&[1u8][..], &raw].concat(),
+                    });
+                }
+                let label = format!("legacy={legacy}, sector={address}, claim={claimed}");
+                if address == claimed && (!legacy || address == &old) {
+                    assert_stored_everywhere(&h, &append, &label);
+                } else {
+                    assert_rejected_everywhere(
+                        &h,
+                        &append,
+                        ErrorCode::WriterUnauthorized,
+                        not_allowed,
+                        &label,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn owner_only_encrypted_program_accepts_only_the_owner_sector() {
     let (storage, _dir) = open_storage();
     let h = owner_handler(&storage);
     let alice = key(1);
-    let own = sector_id_for_owner(&alice.did());
-    let good = Append::signed(&alice, private_pid(), own, ChannelMode::Encrypted, b"ct");
-    assert_stored_everywhere(&h, &good, "own sector");
+    for did in [alice.did(), alice.fingerprint_v2().to_did()] {
+        let own = sector_id_for_owner(&did);
+        let good = Append::signed(&alice, private_pid(), own, ChannelMode::Encrypted, b"ct");
+        assert_stored_everywhere(&h, &good, "own sector");
+    }
     let bad = Append::signed(&alice, private_pid(), sid(7), ChannelMode::Encrypted, b"ct");
     assert_rejected_everywhere(
         &h,

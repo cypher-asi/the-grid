@@ -94,7 +94,7 @@ fn handler(storage: &Arc<RocksStorage>, max_per_program_bytes: Option<u64>) -> H
 
 /// Deterministic ML-DSA-87 identity key number `seed`.
 fn key(seed: u8) -> IdentitySigningKey {
-    zid::testkit::derive_identity_signing_key_from_seed([seed; 32], IdentityId::new([seed; 16]))
+    zid::testkit::derive_identity_signing_key_from_seed(&[seed; 32], IdentityId::new([seed; 16]))
         .expect("identity key")
 }
 

@@ -25,7 +25,7 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "io-util", "net", 
 z2z = { path = "../crates/z2z", features = ["relay-server"] }
 grid-core = { path = "../crates/grid-core" }
 grid-net = { path = "../crates/grid-net" }
-zid = { path = "../crates/zid" }
+zid = { git = "https://github.com/cypher-asi/zid", rev = "73113c010d4bd7a27068ddaf76a7efc9096af8de" }
 
 # Each target is a plain `fn` behind `libfuzzer_sys::fuzz_target!`.
 

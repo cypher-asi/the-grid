@@ -53,14 +53,24 @@ pub(crate) struct SignedEntry {
     pub shape_proof: Option<ShapeProof>,
 }
 
-/// A new message from `sender_did` on `channel_id`, stamped now.
-pub(crate) fn new_message(sender_did: &str, channel_id: &ChannelId, content: String) -> ZMessage {
+/// A new message on `channel_id`, stamped now.
+pub(crate) fn new_message(
+    sender: &zid::MachinePublicKey,
+    mode: ChannelMode,
+    channel_id: &ChannelId,
+    content: String,
+) -> ZMessage {
+    // The encrypted fixed layout has room only for the historical v2 DID.
+    let sender = match mode {
+        ChannelMode::Public => sender.fingerprint(),
+        ChannelMode::Encrypted => sender.fingerprint_v2(),
+    };
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
     ZMessage {
-        sender_did: sender_did.to_string(),
+        sender_did: sender.to_did(),
         channel_id: channel_id.clone(),
         content,
         timestamp_ms: u64::try_from(now_ms).unwrap_or(u64::MAX),
@@ -95,7 +105,14 @@ pub(crate) fn sign_public_message(
     let entry = msg
         .encode_canonical()
         .map_err(|e| format!("Encode failed: {e}"))?;
-    sign(signer, program_id, sector_id, ChannelMode::Public, entry, None)
+    sign(
+        signer,
+        program_id,
+        sector_id,
+        ChannelMode::Public,
+        entry,
+        None,
+    )
 }
 
 /// Seal a message under the channel key, prove its shape and sign it.

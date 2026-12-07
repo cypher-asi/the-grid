@@ -17,7 +17,7 @@ fn make_keypair(seed: u8) -> zid::MachineKeyPair {
     let mut nk_bytes = [0u8; 32];
     nk_bytes[0] = seed;
     derive_machine_keypair_from_seed(
-        nk_bytes,
+        &nk_bytes,
         zid::IdentityId::new([seed; 16]),
         zid::MachineId::new([seed; 16]),
         0,

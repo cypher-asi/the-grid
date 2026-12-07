@@ -62,9 +62,21 @@ fn render_no_identity(app: &mut ZodeApp, ui: &mut egui::Ui) {
     });
 }
 
+fn random_id() -> Result<[u8; 16], String> {
+    let mut id = [0; 16];
+    rand::RngCore::try_fill_bytes(&mut rand::rngs::OsRng, &mut id)
+        .map_err(|e| format!("OS randomness unavailable: {e}"))?;
+    Ok(id)
+}
+
 pub(crate) fn generate_new_identity(app: &mut ZodeApp) {
-    let mut identity_id = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut identity_id);
+    let identity_id = match random_id() {
+        Ok(id) => id,
+        Err(e) => {
+            app.identity_state.error = Some(e);
+            return;
+        }
+    };
     match vault::keys::generate_identity(identity_id) {
         Ok(loaded) => install_identity(app, identity_id, loaded),
         Err(e) => app.identity_state.error = Some(format!("Generation failed: {e}")),
@@ -79,7 +91,8 @@ fn install_identity(app: &mut ZodeApp, identity_id: [u8; 16], loaded: LoadedIden
     app.identity_state.show_shares = false;
     app.identity_state.threshold = SHARE_THRESHOLD;
     app.identity_state.identity_id = identity_id;
-    app.identity_state.did = Some(loaded.verifying_key.did());
+    app.identity_state.machine_keys.clear();
+    app.identity_state.did = Some(loaded.did);
     app.identity_state.verifying_key = Some(loaded.verifying_key);
     app.identity_state.error = None;
     auto_derive_machine_key(app);
@@ -173,12 +186,17 @@ fn render_identity_info(app: &mut ZodeApp, ui: &mut egui::Ui) {
     });
 }
 
+pub(crate) fn recovery_hint(app: &ZodeApp, ui: &mut egui::Ui) {
+    if app.active_profile_id.is_some() || app.identity_state.did.is_some() {
+        hint_label(ui, "Enter at least three shares from the same backup. Recovery must match the recorded DID.");
+    } else {
+        warn_label(ui, "No DID is recorded. Importing three or more shares from the same backup creates a NEW identity, not your previous DID. Mixed or damaged shares cannot be authenticated.");
+    }
+}
+
 fn render_recovery(app: &mut ZodeApp, ui: &mut egui::Ui) {
     section(ui, "RECOVER IDENTITY", |ui| {
-        hint_label(
-            ui,
-            "Enter your Shamir shares (hex-encoded) to recover your identity.",
-        );
+        recovery_hint(app, ui);
         ui.add_space(spacing::MD);
 
         editable_list(
@@ -227,12 +245,30 @@ pub(crate) fn attempt_recovery(app: &mut ZodeApp) {
         return;
     }
 
-    let mut identity_id = app.identity_state.identity_id;
-    if identity_id == [0u8; 16] {
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut identity_id);
-    }
+    let expected_did = if let Some(profile_id) = &app.active_profile_id {
+        match profile::recorded_did(&profile::base_dir(), profile_id) {
+            Ok(did) => Some(did),
+            Err(e) => {
+                app.identity_state.error = Some(e.to_string());
+                return;
+            }
+        }
+    } else {
+        app.identity_state.did.clone()
+    };
+    let identity_id = if expected_did.is_some() {
+        app.identity_state.identity_id
+    } else {
+        match random_id() {
+            Ok(id) => id,
+            Err(e) => {
+                app.identity_state.error = Some(e);
+                return;
+            }
+        }
+    };
 
-    match vault::keys::recover_identity(shares, identity_id) {
+    match vault::keys::recover_identity(shares, identity_id, expected_did) {
         Ok(loaded) => {
             clear_recovery_inputs(app);
             app.identity_state.recovery_mode = false;
@@ -281,9 +317,13 @@ fn render_machine_keys(app: &mut ZodeApp, ui: &mut egui::Ui) {
 }
 
 fn auto_derive_machine_key(app: &mut ZodeApp) {
-    let mut rng = rand::thread_rng();
-    let mut machine_id_bytes = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rng, &mut machine_id_bytes);
+    let machine_id_bytes = match random_id() {
+        Ok(id) => id,
+        Err(e) => {
+            app.identity_state.error = Some(e);
+            return;
+        }
+    };
 
     let caps = MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT;
     let epoch = (app.identity_state.machine_keys.len() as u64) + 1;
@@ -301,7 +341,7 @@ fn auto_derive_machine_key(app: &mut ZodeApp) {
     );
 
     match result {
-        Ok(kp) => {
+        Ok((kp, certificate)) => {
             let pk = kp.public_key();
             let did = pk.did();
             let keypair = Arc::new(kp);
@@ -311,6 +351,7 @@ fn auto_derive_machine_key(app: &mut ZodeApp) {
                 capabilities: caps,
                 did,
                 public_key: pk,
+                certificate,
                 keypair,
             });
             app.identity_state.error = None;
@@ -396,12 +437,18 @@ fn save_profile_to_disk(app: &mut ZodeApp) {
             .unwrap_or_default(),
     );
 
-    let plaintext = vault::keys::build_plaintext(
+    let plaintext = match vault::keys::build_plaintext(
         &root_key,
         app.identity_state.identity_id,
         mk,
         &node_key_seed,
-    );
+    ) {
+        Ok(pt) => pt,
+        Err(e) => {
+            app.identity_state.save_status = Some(e);
+            return;
+        }
+    };
 
     let base = profile::base_dir();
 

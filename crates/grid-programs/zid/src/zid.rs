@@ -122,7 +122,7 @@ impl ZidMessage {
             .map_err(|e| GridError::InvalidPayload(format!("ZID owner_key: {e}")))?;
         let claimed = ::zid::Fingerprint::from_did(&self.owner_did)
             .map_err(|e| GridError::InvalidPayload(format!("ZID owner_did: {e}")))?;
-        if key.fingerprint() == claimed {
+        if key.fingerprint() == claimed || key.fingerprint_v2() == claimed {
             Ok(())
         } else {
             Err(GridError::InvalidPayload(

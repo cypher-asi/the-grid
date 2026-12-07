@@ -1,0 +1,11 @@
+# Synthetic test inputs only; decimal integers, ASCII IDs, lowercase hex root.
+root_key=0d6ecf3091f253b41576d73899fa5bbc1d7edf40a10263c42586e748a90a6bcc
+identity_id=zid-kat-identity
+machine_id=zid-kat-machine1
+epoch=72623859790382856
+capabilities=39
+identity_did=did:zid:BZ2nC9N8C3UWwT27YbhiyMPhMspdcDWQhz3jwbX5UioC
+identity_fingerprint=9cc9778502fa8ec643eb7beae6f17c3f357f3d58a5092c5c69abb95c7065c1f3
+machine_did=did:zid:EbMCLi7RiuNUgY5ZmnF6pa9wJz5wXJ9CscwQr51P7Gb1
+machine_fingerprint=c9f4833fc047c30207573ca744d4857748e8ac7919871d7a2dc5a53bb0b023a0
+node_key_seed=0000000000000000000000000000000000000000000000000000000000000000

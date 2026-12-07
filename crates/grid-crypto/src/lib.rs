@@ -13,8 +13,12 @@ pub use encrypt::{decrypt_sector, encrypt_sector};
 pub use error::CryptoError;
 pub use padding::{pad_to_bucket, unpad_from_bucket};
 pub use sector_key::SectorKey;
-pub use wrap::{unwrap_sector_key, wrap_sector_key, KeyEnvelopeEntry, ENVELOPE_SUITE_V2};
-pub use writer::{sign_append, verify_append, AppendSigner};
+pub use wrap::{
+    unwrap_sector_key, wrap_sector_key, KeyEnvelopeEntry, ENVELOPE_SUITE_V2, ENVELOPE_SUITE_V3,
+};
+pub use writer::{
+    append_context, sign_append, verify_append, verify_append_writer, AppendSigner, VerifiedWriter,
+};
 
 #[cfg(test)]
 mod tests;

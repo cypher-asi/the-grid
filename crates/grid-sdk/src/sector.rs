@@ -161,8 +161,10 @@ pub fn verify_writer(
     let Some(writer) = writer else {
         return SignatureStatus::NoSignature;
     };
-    match grid_crypto::verify_append(writer, program_id, sector_id, mode, entry) {
-        Ok(fingerprint) if fingerprint.matches_did(sender_did).is_ok() => SignatureStatus::Verified,
+    match grid_crypto::verify_append_writer(writer, program_id, sector_id, mode, entry) {
+        Ok(writer) if zid::Fingerprint::from_did(sender_did).is_ok_and(|fp| writer.matches(fp)) => {
+            SignatureStatus::Verified
+        }
         _ => SignatureStatus::Failed,
     }
 }
@@ -367,10 +369,11 @@ fn build_sector_aad(program_id: &ProgramId, sector_id: &SectorId) -> Vec<u8> {
 mod tests {
     use super::*;
     use zid::testkit::derive_identity_signing_key_from_seed;
-    use zid::IdentityId;
+    use zid::{IdentityId, MachineId, MachineKeyCapabilities};
 
     fn key(seed: u8) -> zid::IdentitySigningKey {
-        derive_identity_signing_key_from_seed([seed; 32], IdentityId::new([seed; 16])).expect("key")
+        derive_identity_signing_key_from_seed(&[seed; 32], IdentityId::new([seed; 16]))
+            .expect("key")
     }
 
     fn message(sender_did: String) -> Vec<u8> {
@@ -419,9 +422,19 @@ mod tests {
     #[test]
     fn encrypted_entry_status_follows_the_writer() {
         let (pid, sid) = (ProgramId::from([1; 32]), SectorId::from_bytes(vec![2; 32]));
-        let alice = key(1);
+        let alice = zid::testkit::derive_machine_keypair_from_seed(
+            &[1; 32],
+            IdentityId::new([1; 16]),
+            MachineId::new([2; 16]),
+            0,
+            MachineKeyCapabilities::FULL_DEVICE,
+        )
+        .expect("machine key");
+        // The fixed-layout sender slot fits the historical address. A current
+        // machine writer authenticates that address as well as its full v3 key.
+        let sender = alice.public_key().fingerprint_v2().to_did();
         let sector_key = SectorKey::generate();
-        let plaintext = ZMessage::decode_canonical(&message(alice.did())).expect("message");
+        let plaintext = ZMessage::decode_canonical(&message(sender.clone())).expect("message");
         let (ct, proof) =
             interlink_seal_and_prove(&plaintext, &sector_key, &pid, &sid).expect("proves");
         assert_eq!(
@@ -435,7 +448,7 @@ mod tests {
             sector_decrypt_and_verify(&ct, Some(&writer), &sector_key, &pid, &sid).expect("open");
         assert_eq!(msg, plaintext);
         assert_eq!(status, SignatureStatus::Verified);
-        assert_eq!(msg.sender_did, alice.did());
+        assert_eq!(msg.sender_did, sender);
     }
 
     #[test]

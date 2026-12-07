@@ -63,7 +63,7 @@ impl Fixture {
 #[test]
 fn round_trip() {
     let f = fixture();
-    assert_eq!(f.entry.suite, ENVELOPE_SUITE_V2);
+    assert_eq!(f.entry.suite, crate::wrap::ENVELOPE_SUITE_V3);
     assert_eq!(
         f.entry.recipient_fingerprint(),
         f.recipient.public_key().fingerprint()
@@ -103,8 +103,19 @@ fn wrapping_is_randomized() {
 #[test]
 fn tampered_suite_rejected() {
     let f = fixture();
-    let err = f.unwrap_tampered(|e| e.suite = 2);
-    assert!(matches!(err, CryptoError::UnsupportedSuite(2)), "{err:?}");
+    let err = f.unwrap_tampered(|e| e.suite = ENVELOPE_SUITE_V2);
+    assert!(matches!(err, CryptoError::EnvelopeKeyMismatch), "{err:?}");
+    // Even replacing both fingerprints with valid legacy fingerprints cannot
+    // make a suite 2 signature authenticate a legacy entry.
+    let err = f.unwrap_tampered(|e| {
+        e.suite = ENVELOPE_SUITE_V2;
+        e.recipient = f.recipient.public_key().fingerprint_v2();
+        e.sender = f.sender.public_key().fingerprint_v2();
+    });
+    assert!(
+        matches!(err, CryptoError::EnvelopeSignatureInvalid),
+        "{err:?}"
+    );
     let err = f.unwrap_tampered(|e| e.suite = 0);
     assert!(matches!(err, CryptoError::UnsupportedSuite(0)), "{err:?}");
 }
@@ -112,14 +123,14 @@ fn tampered_suite_rejected() {
 #[test]
 fn tampered_recipient_rejected() {
     let f = fixture();
-    let err = f.unwrap_tampered(|e| e.recipient[0] ^= 0x01);
+    let err = f.unwrap_tampered(|e| e.recipient = e.sender);
     assert!(matches!(err, CryptoError::EnvelopeKeyMismatch), "{err:?}");
 }
 
 #[test]
 fn tampered_sender_rejected() {
     let f = fixture();
-    let err = f.unwrap_tampered(|e| e.sender[31] ^= 0x80);
+    let err = f.unwrap_tampered(|e| e.sender = e.recipient);
     assert!(matches!(err, CryptoError::EnvelopeKeyMismatch), "{err:?}");
 }
 

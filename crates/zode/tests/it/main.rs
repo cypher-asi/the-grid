@@ -223,7 +223,7 @@ impl TestZode {
 
 /// Deterministic ML-DSA-87 identity (writer) key number `seed`.
 pub fn writer_key(seed: u8) -> IdentitySigningKey {
-    zid::testkit::derive_identity_signing_key_from_seed([seed; 32], IdentityId::new([seed; 16]))
+    zid::testkit::derive_identity_signing_key_from_seed(&[seed; 32], IdentityId::new([seed; 16]))
         .unwrap()
 }
 

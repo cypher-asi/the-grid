@@ -1,0 +1,15 @@
+# Upgrading Grid identities to standalone ZID
+
+Grid pins [cypher-asi/zid 0.5.0](https://github.com/cypher-asi/zid/tree/73113c010d4bd7a27068ddaf76a7efc9096af8de). The previous Grid PQ implementation had the same source as standalone 0.4.0, despite its local package version of 0.3.0. This migration does not convert keys from earlier hybrid ZID implementations.
+
+**Back up the vault and profile manifest together before upgrading.** An unchanged root, identity ID, machine ID and epoch derive the same keys. New DIDs differ: ZID v3 fingerprints are 49 bytes and distinguish identity keys from machine keys; v2 fingerprints were 32 bytes and covered only the signing key. Existing profiles keep their recorded DID. Unlock checks it against the derived identity before any write; an unverifiable manifest is an error, not permission to generate a replacement. Shares alone recover the root, not the original identity ID. Import without a recorded identity is not proof of ownership of an old DID.
+
+## Stored data and mixed deployments
+
+Upgrade writers and verifying nodes together. New versions read old records; old versions cannot verify current writes. Backups and existing sectors are not rewritten. Node IDs and z2z signatures are unchanged.
+
+- **Append writers:** the legacy tagged verifying key (`01 || vk`) selects empty-context verification only. Current `WriterSignature.key` is `00 02 || role || encoded_key`, where role 1 is identity and 2 is machine. Signatures use the corresponding ZID `grid-append` context over `grid:writer:v2 || u64be(key_length) || key || append_signing_bytes`. A current signature binds the full key and may authenticate its historical address. A legacy signature cannot authenticate a v3 address.
+- **Channel-key envelopes:** suite 1 remains readable with its original HKDF, 32-byte addresses and signature checks. Suite 2 uses v3 addresses, ZID's bound `derive_key` and the machine signing context `grid-sector-key-wrap`. Verification never retries a failed current signature as legacy. Standalone ZID now enforces `SIGN` and `ENCRYPT`: a machine without `ENCRYPT` cannot open an envelope even if its key material would have permitted it under the old implementation. Do not silently grant missing capabilities during import.
+- **Interlink:** existing descriptor, sector IDs and encrypted proof layout stay fixed. The encrypted sender field holds only 69 bytes, so encrypted messages use the machine's authenticated v2 address with a current writer signature. Public messages can use the full v3 address. Reading old machine-key encodings discards their unauthenticated epoch and capability claims. A pasted public key is a recipient address, not proof of an identity's authorization.
+
+Standalone ZID documents its legacy signature, machine-key and identifier APIs as migration-only through 0.5. Keep the revision pinned until there is an explicit plan for reading archived records without those APIs. The pre-pin consumer fixtures are under `tests/fixtures/pre-pin`.

@@ -37,7 +37,12 @@ impl ZodeApp {
         if text.is_empty() || session.send_rx.is_some() {
             return;
         }
-        let msg = new_message(&identity.machine_did, &session.channel_id, text);
+        let msg = new_message(
+            &identity.keypair.public_key(),
+            session.mode,
+            &session.channel_id,
+            text,
+        );
         let (program_id, sector_id) = (identity.program_id, session.sector_id.clone());
         let result = match &session.key_state {
             KeyState::Public => {
@@ -123,6 +128,9 @@ impl ZodeApp {
         } else {
             StoredMode::Public
         };
+        if mode == StoredMode::Encrypted && !identity.can_encrypt {
+            return Err("Encrypted channels require SIGN and ENCRYPT.".into());
+        }
         if let Some(index) = il.list.find(&name, mode) {
             return Ok(index);
         }
@@ -135,8 +143,8 @@ impl ZodeApp {
         if mode == StoredMode::Encrypted {
             if create {
                 let zode = zode.ok_or("ZODE is not running")?;
-                publish_new_channel_key(&zode, identity, &entry.channel_id())?;
-                entry.creator_did = Some(identity.machine_did.clone());
+                let creator = publish_new_channel_key(&zode, identity, &entry.channel_id())?;
+                entry.creator_did = Some(creator.to_did());
             } else {
                 let did = il.forms.creator_did.trim();
                 if !did.is_empty() {
@@ -215,27 +223,37 @@ fn publish_new_channel_key(
     zode: &zode::Zode,
     identity: &InterlinkIdentity,
     channel_id: &ChannelId,
-) -> Result<(), String> {
+) -> Result<Fingerprint, String> {
     let program_id = identity.program_id;
     let key_sector = sector_id_for_channel_keys(channel_id);
     let existing = read_key_entries(zode.storage(), &program_id, &key_sector);
     let mine = identity.keypair.public_key().fingerprint();
-    match grid_sdk::first_channel_key_creator(&existing, &program_id, &key_sector, channel_id) {
-        Some(creator) if creator == mine => return Ok(()),
-        Some(_) => {
-            return Err(
-                "Someone else already created an encrypted channel with this name. \
-                 Join it, or pick another name."
-                    .into(),
-            )
+    if let Some(creator) =
+        grid_sdk::first_channel_key_creator(&existing, &program_id, &key_sector, channel_id)
+    {
+        let owner = grid_sdk::latest_channel_key_record_by(
+            &existing,
+            &program_id,
+            &key_sector,
+            channel_id,
+            &creator,
+        )
+        .and_then(|record| record.creator_public_key().ok());
+        if owner == Some(identity.keypair.public_key()) {
+            return Ok(creator); // Keep the authenticated locator, even if it is v2.
         }
-        None => {}
+        return Err(
+            "Someone else already created an encrypted channel with this name. \
+                    Join it, or pick another name."
+                .into(),
+        );
     }
     let (_key, record) = create_channel_key(channel_id, &program_id, &identity.keypair, &[])
         .map_err(|e| format!("Creating the channel key failed: {e}"))?;
     let (sector_id, signed) = sign_key_record(&record, &identity.keypair, &program_id)?;
     debug_assert_eq!(sector_id, key_sector);
-    store_and_publish(zode, &program_id, &sector_id, signed)
+    store_and_publish(zode, &program_id, &sector_id, signed)?;
+    Ok(mine)
 }
 
 /// Mode label for the UI.
