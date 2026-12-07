@@ -21,15 +21,29 @@ use super::state::{
 };
 use super::sync::{interlink_catchup, poll_new_entries, INITIAL_PAGE_SIZE, POLL_BATCH_SIZE};
 use crate::app::ZodeApp;
+use crate::state::{DerivedMachineKey, IdentityState};
+
+fn certified_signer(state: &IdentityState) -> Option<(&DerivedMachineKey, MachineKeyCapabilities)> {
+    let vk = state.verifying_key.as_ref()?;
+    state.machine_keys.iter().find_map(|mk| {
+        let cert = &mk.certificate;
+        if cert.identity_id() != zid::IdentityId::new(state.identity_id)
+            || cert.machine_id() != zid::MachineId::new(mk.machine_id)
+            || cert.epoch() != mk.epoch
+            || mk.keypair.public_key() != mk.public_key
+        {
+            return None;
+        }
+        cert.verify(vk, &mk.public_key).ok()?;
+        let caps = cert.capabilities();
+        caps.contains(MachineKeyCapabilities::SIGN)
+            .then_some((mk, caps))
+    })
+}
 
 impl ZodeApp {
     pub(crate) fn init_interlink(&mut self) {
-        let Some(mk) = self
-            .identity_state
-            .machine_keys
-            .iter()
-            .find(|mk| mk.capabilities.contains(MachineKeyCapabilities::SIGN))
-        else {
+        let Some((mk, caps)) = certified_signer(&self.identity_state) else {
             self.interlink_state = Some(InterlinkState::error_only(
                 "No machine key with SIGN capability. Derive one on the Identity tab first.",
             ));
@@ -45,7 +59,8 @@ impl ZodeApp {
             }
         };
         let identity = InterlinkIdentity {
-            machine_did: mk.public_key.fingerprint().to_did(),
+            can_encrypt: caps
+                .contains(MachineKeyCapabilities::SIGN | MachineKeyCapabilities::ENCRYPT),
             keypair: Arc::clone(&mk.keypair),
             program_id,
             public_key_hex: hex::encode(mk.public_key.to_bytes()),
@@ -89,6 +104,15 @@ impl ZodeApp {
                     &mut session,
                     EntryCodec::Public,
                 ),
+                ChannelMode::Encrypted if !identity.can_encrypt => {
+                    session.key_state =
+                        KeyState::Error("Encrypted channels require SIGN and ENCRYPT.".into());
+                }
+                ChannelMode::Encrypted
+                    if entry.creator_did.is_some() && session.creator.is_none() =>
+                {
+                    session.key_state = KeyState::Error("Invalid pinned creator DID.".into());
+                }
                 ChannelMode::Encrypted => start_key_tasks(&self.rt, zode, identity, &mut session),
             }
         }
@@ -186,6 +210,75 @@ impl ZodeApp {
             }
             Err(e) => il.error = Some(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zid::{IdentityId, IdentitySigningKey, MachineCertificate, MachineId};
+
+    #[test]
+    fn signer_selection_uses_only_grants_from_the_expected_identity() {
+        let owner = IdentitySigningKey::from_seed(&[1; 32]);
+        let (id, machine_id) = ([2; 16], [3; 16]);
+        let pair = zid::testkit::derive_machine_keypair_from_seed(
+            &[4; 32],
+            IdentityId::new(id),
+            MachineId::new(machine_id),
+            7,
+            MachineKeyCapabilities::FULL_DEVICE,
+        )
+        .unwrap();
+        let pk = pair.public_key();
+        let issue = |caps| {
+            MachineCertificate::issue(
+                &owner,
+                IdentityId::new(id),
+                &pk,
+                MachineId::new(machine_id),
+                7,
+                caps,
+            )
+            .unwrap()
+        };
+        let mut state = IdentityState {
+            verifying_key: Some(owner.verifying_key()),
+            identity_id: id,
+            machine_keys: vec![DerivedMachineKey {
+                machine_id,
+                epoch: 7,
+                capabilities: MachineKeyCapabilities::FULL_DEVICE,
+                did: pk.did(),
+                public_key: pk.clone(),
+                certificate: issue(MachineKeyCapabilities::SIGN),
+                keypair: Arc::new(pair),
+            }],
+            ..IdentityState::default()
+        };
+        assert_eq!(
+            certified_signer(&state).unwrap().1,
+            MachineKeyCapabilities::SIGN
+        );
+        state.machine_keys[0].certificate = issue(MachineKeyCapabilities::ENCRYPT);
+        assert!(certified_signer(&state).is_none());
+        state.machine_keys[0].certificate = issue(MachineKeyCapabilities::FULL_DEVICE);
+        state.machine_keys[0].capabilities = MachineKeyCapabilities::empty();
+        assert_eq!(
+            certified_signer(&state).unwrap().1,
+            MachineKeyCapabilities::FULL_DEVICE
+        );
+        state.machine_keys[0].epoch += 1;
+        assert!(certified_signer(&state).is_none());
+        state.machine_keys[0].epoch -= 1;
+        state.machine_keys[0].machine_id[0] ^= 1;
+        assert!(certified_signer(&state).is_none());
+        state.machine_keys[0].machine_id = machine_id;
+        state.identity_id[0] ^= 1;
+        assert!(certified_signer(&state).is_none());
+        state.identity_id = id;
+        state.verifying_key = Some(IdentitySigningKey::from_seed(&[5; 32]).verifying_key());
+        assert!(certified_signer(&state).is_none());
     }
 }
 
@@ -301,9 +394,15 @@ fn spawn_updater(
         let mut known_len = initial_known_len;
         while !update_tx.is_closed() {
             let prev = known_len;
-            known_len =
-                poll_new_entries(&storage, &codec, &program_id, &sector_id, known_len, &update_tx)
-                    .await;
+            known_len = poll_new_entries(
+                &storage,
+                &codec,
+                &program_id,
+                &sector_id,
+                known_len,
+                &update_tx,
+            )
+            .await;
             // A full batch means more entries are likely waiting.
             if known_len.saturating_sub(prev) >= POLL_BATCH_SIZE as u64 {
                 continue;
@@ -343,7 +442,10 @@ fn spawn_catchup(
                         info!(count, total_stored, "interlink catch-up: fetched entries");
                         let _ = refresh_tx.try_send(());
                     } else {
-                        info!(total_stored, "interlink catch-up: up to date with best peer");
+                        info!(
+                            total_stored,
+                            "interlink catch-up: up to date with best peer"
+                        );
                     }
                     if total_stored > 0 {
                         break;

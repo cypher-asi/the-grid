@@ -36,13 +36,19 @@ pub(crate) fn message_status(
     let Some(writer) = writer else {
         return (msg, SignatureStatus::None);
     };
-    let status =
-        match grid_crypto::verify_append(writer, program_id, sector_id, PUBLIC_MODE, entry) {
-            Ok(fp) if msg.as_ref().is_some_and(|m| fp.to_did() == m.sender_did) => {
-                SignatureStatus::Verified
-            }
-            _ => SignatureStatus::Failed,
-        };
+    let sender = msg
+        .as_ref()
+        .and_then(|m| zid::Fingerprint::from_did(&m.sender_did).ok());
+    let status = match grid_crypto::verify_append_writer(
+        writer,
+        program_id,
+        sector_id,
+        PUBLIC_MODE,
+        entry,
+    ) {
+        Ok(writer) if sender.is_some_and(|fp| writer.matches(fp)) => SignatureStatus::Verified,
+        _ => SignatureStatus::Failed,
+    };
     (msg, status)
 }
 
@@ -63,7 +69,7 @@ mod tests {
 
     fn machine(seed: u8) -> MachineKeyPair {
         derive_machine_keypair_from_seed(
-            [seed; 32],
+            &[seed; 32],
             IdentityId::new([seed; 16]),
             MachineId::new([seed; 16]),
             0,
@@ -102,6 +108,18 @@ mod tests {
         let (msg, status) = message_status(&entry, Some(&writer), &pid, &sid);
         assert_eq!(status, SignatureStatus::Verified);
         assert_eq!(msg.expect("message").content, "hello");
+    }
+
+    #[test]
+    fn current_writer_verifies_legacy_sender_without_rewriting_it() {
+        let key = machine(1);
+        let did = key.public_key().fingerprint_v2().to_did();
+        let entry = entry_from(&did);
+        let writer = sign(&key, &entry);
+        let (pid, sid) = ids();
+        let (msg, status) = message_status(&entry, Some(&writer), &pid, &sid);
+        assert_eq!(status, SignatureStatus::Verified);
+        assert_eq!(msg.expect("message").sender_did, did);
     }
 
     #[test]

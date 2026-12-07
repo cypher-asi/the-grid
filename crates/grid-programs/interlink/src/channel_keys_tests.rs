@@ -11,7 +11,7 @@ use crate::interlink::ChannelId;
 
 fn machine(seed: u8) -> MachineKeyPair {
     derive_machine_keypair_from_seed(
-        [seed; 32],
+        &[seed; 32],
         IdentityId::new([seed; 16]),
         MachineId::new([seed; 16]),
         0,
@@ -57,7 +57,7 @@ fn non_member_cannot_decrypt_channel_messages() {
     // Relabelling someone else's envelope as Eve's does not open it.
     let mut stolen = record.clone();
     for envelope in &mut stolen.envelopes {
-        envelope.recipient = *eve.public_key().fingerprint().as_bytes();
+        envelope.recipient = eve.public_key().fingerprint();
     }
     assert!(open_channel_key(&stolen, &pid(), &eve).is_err());
 }

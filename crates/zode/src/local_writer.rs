@@ -17,33 +17,28 @@ use grid_crypto::AppendSigner;
 use grid_net::NodeKey;
 use grid_storage::SectorStore;
 use tracing::warn;
-use zid::{Signature, SignatureAlgorithm};
+use zid::{IdentitySigningKey, Signature, SigningRole};
 
 use crate::config::WritePolicy;
 use crate::sector_handler::{RequestOrigin, SectorRequestHandler};
 
-/// Signs appends with a [`NodeKey`]. The writer fingerprint equals the
-/// node's Zode id.
-pub(crate) struct NodeAppendSigner<'a>(pub &'a NodeKey);
+/// Context-signs Grid appends without changing the node's network signer.
+pub(crate) struct NodeAppendSigner(IdentitySigningKey);
 
-fn tagged(bytes: Vec<u8>) -> Vec<u8> {
-    let mut out = Vec::with_capacity(1 + bytes.len());
-    out.push(SignatureAlgorithm::MlDsa87.id());
-    out.extend_from_slice(&bytes);
-    out
+impl NodeAppendSigner {
+    pub(crate) fn new(key: &NodeKey) -> Self {
+        Self(IdentitySigningKey::from_seed(key.seed()))
+    }
 }
 
-impl AppendSigner for NodeAppendSigner<'_> {
+impl AppendSigner for NodeAppendSigner {
     fn writer_key(&self) -> Vec<u8> {
-        tagged(self.0.verifying_key())
+        self.0.verifying_key().to_bytes()
     }
 
     fn sign(&self, msg: &[u8]) -> Result<Signature, zid::CryptoError> {
-        let raw = self
-            .0
-            .sign(msg)
-            .map_err(|_| zid::CryptoError::SigningFailed)?;
-        Signature::from_bytes(&tagged(raw))
+        self.0
+            .sign(&grid_crypto::append_context(SigningRole::Identity)?, msg)
     }
 }
 
@@ -52,12 +47,15 @@ impl AppendSigner for NodeAppendSigner<'_> {
 /// the node key.
 pub(crate) struct LocalSectorDispatch<S> {
     handler: Arc<SectorRequestHandler<S>>,
-    key: NodeKey,
+    signer: NodeAppendSigner,
 }
 
 impl<S: SectorStore> LocalSectorDispatch<S> {
     pub(crate) fn new(handler: Arc<SectorRequestHandler<S>>, key: NodeKey) -> Self {
-        Self { handler, key }
+        Self {
+            handler,
+            signer: NodeAppendSigner::new(&key),
+        }
     }
 
     fn sign(
@@ -70,13 +68,7 @@ impl<S: SectorStore> LocalSectorDispatch<S> {
         if self.handler.write_policy(program_id) == WritePolicy::OwnerOnly {
             return None;
         }
-        match grid_crypto::sign_append(
-            &NodeAppendSigner(&self.key),
-            program_id,
-            sector_id,
-            mode,
-            entry,
-        ) {
+        match grid_crypto::sign_append(&self.signer, program_id, sector_id, mode, entry) {
             Ok(writer) => Some(writer),
             Err(e) => {
                 warn!(error = %e, "failed to sign local append with the node key");
@@ -125,21 +117,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn node_key_writer_fingerprint_is_the_zode_id() {
+    fn node_append_uses_identity_fingerprint_and_preserves_network_id() {
         let key = NodeKey::from_seed(&[5; 32]);
         let pid = ProgramId::from([1; 32]);
         let sid = SectorId::from_bytes(vec![2; 32]);
         let writer = grid_crypto::sign_append(
-            &NodeAppendSigner(&key),
+            &NodeAppendSigner::new(&key),
             &pid,
             &sid,
             ChannelMode::Public,
             b"entry",
         )
         .expect("sign");
-        let fingerprint =
-            grid_crypto::verify_append(&writer, &pid, &sid, ChannelMode::Public, b"entry")
+        let verified =
+            grid_crypto::verify_append_writer(&writer, &pid, &sid, ChannelMode::Public, b"entry")
                 .expect("verify");
-        assert_eq!(fingerprint.as_bytes(), key.node_id().as_bytes());
+        assert_eq!(
+            verified.fingerprint(),
+            IdentitySigningKey::from_seed(key.seed()).fingerprint()
+        );
+        assert_eq!(
+            verified.historical_fingerprint().as_bytes(),
+            key.node_id().as_bytes()
+        );
     }
 }

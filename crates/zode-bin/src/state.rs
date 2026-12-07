@@ -158,6 +158,7 @@ pub(crate) struct DerivedMachineKey {
     pub capabilities: zid::MachineKeyCapabilities,
     pub did: String,
     pub public_key: zid::MachinePublicKey,
+    pub certificate: zid::MachineCertificate,
     pub keypair: Arc<zid::MachineKeyPair>,
 }
 

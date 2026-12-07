@@ -21,7 +21,6 @@ members = [
   "crates/grid-programs/zephyr",
   "crates/grid-services/zephyr",
   "crates/zephyr-orchestrator-bin",
-  "crates/zid",
   "crates/z2z",
 ]
 
@@ -31,7 +30,7 @@ members = [
 rust-version = "1.93"
 
 [workspace.dependencies]
-zid = { path = "crates/zid" }
+zid = { git = "https://github.com/cypher-asi/zid", rev = "73113c010d4bd7a27068ddaf76a7efc9096af8de" }
 
 # Proving and verifying STARKs unoptimized takes minutes; optimize the
 # Plonky3 crates and the proof crate even in dev and test builds.

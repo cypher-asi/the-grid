@@ -109,7 +109,7 @@ mod tests {
         let program_id = ProgramId::from([3; 32]);
         let sector_id = SectorId::from_bytes(vec![4; 32]);
         let writer = grid_crypto::sign_append(
-            &NodeAppendSigner(key),
+            &NodeAppendSigner::new(key),
             &program_id,
             &sector_id,
             ChannelMode::Encrypted,

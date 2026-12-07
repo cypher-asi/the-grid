@@ -49,7 +49,7 @@ bash 06-verify.sh
 - Stage 02 opens SSH only to `SSH_INGRESS_CIDR` (set in `.env` or the environment), which is required when it creates the security group; `0.0.0.0/0` is refused.
 - `EC2_VPC_ID`, `EC2_SUBNET_ID`, and `EC2_AMI_ID` auto-resolve when omitted.
 - If key settings are omitted, stage 03 creates a temporary EC2 key pair and stores path in `.state`.
-- `04-build-relay.sh` clones `zid` to `/opt/zid` and `the-grid` to `/opt/the-grid` on the Ubuntu host, then builds there.
+- `04-build-relay.sh` clones `the-grid` to `/opt/the-grid` on the Ubuntu host, then builds there.
 - `05-deploy-service.sh` installs a `systemd` service named `grid-relayd` using the host-built binary. It listens on `RELAY_LISTEN_IP:RELAY_PORT` (a TCP socket address, default `0.0.0.0:3691`, passed as `GRID_RELAY_LISTEN`) and sets `GRID_RELAY_PUBLIC_HOST` to `RELAY_PUBLIC_HOST`, or to the instance's public IP when that is empty.
 - `06-verify.sh` checks the service and prints the relay's z2z address, `z2z://<relay node id>@<public host>:<port>`, read with `grid-relayd --print-addr` on the host. Give that address to zodes with `--relay z2z://...`.
 - There is no default relay: zodes have no built-in relay address, so every operator passes their own relay's z2z address. No relay host is currently deployed; these scripts are kept current so one can be stood up.

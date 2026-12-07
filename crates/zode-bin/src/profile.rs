@@ -133,6 +133,21 @@ pub(crate) fn create_profile(
     Ok(meta)
 }
 
+/// Load the unique recorded lookup key. Missing or ambiguous metadata is not
+/// permission to create a different identity.
+pub(crate) fn recorded_did(base: &Path, profile_id: &str) -> Result<String, ProfileError> {
+    let data = std::fs::read(manifest_path(base)).map_err(|e| ProfileError::Io(e.to_string()))?;
+    let manifest: ProfilesManifest =
+        serde_json::from_slice(&data).map_err(|e| ProfileError::Io(e.to_string()))?;
+    let mut matching = manifest.profiles.into_iter().filter(|p| p.id == profile_id);
+    match (matching.next(), matching.next()) {
+        (Some(p), None) if !p.did.is_empty() => Ok(p.did),
+        _ => Err(ProfileError::Vault(
+            "missing or ambiguous recorded profile DID".into(),
+        )),
+    }
+}
+
 /// Open a profile's vault. Returns the plaintext and the derived session
 /// key; the caller should keep the key, not the password.
 pub(crate) fn unlock_profile(

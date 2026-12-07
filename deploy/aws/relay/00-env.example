@@ -29,9 +29,6 @@ RELAY_MAX_CIRCUIT_BYTES=1073741824
 GRID_REPO_URL=https://github.com/cypher-asi/the-grid
 GRID_REPO_REF=master
 RELAY_BUILD_DIR=/opt/the-grid
-ZID_REPO_URL=https://github.com/cypher-asi/zid
-ZID_REPO_REF=master
-ZID_BUILD_DIR=/opt/zid
 
 # EC2 settings
 EC2_AMI_ID=

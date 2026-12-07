@@ -63,10 +63,7 @@ impl ZodeApp {
     }
 
     fn render_setup_recovery(&mut self, ui: &mut egui::Ui) {
-        hint_label(
-            ui,
-            "Enter your Shamir shares (hex-encoded) to recover your identity.",
-        );
+        identity::recovery_hint(self, ui);
         ui.add_space(spacing::MD);
 
         editable_list(
@@ -280,12 +277,18 @@ impl ZodeApp {
         };
         let zode_id = grid_net::format_zode_id(&node_key.node_id());
 
-        let plaintext = vault::keys::build_plaintext(
+        let plaintext = match vault::keys::build_plaintext(
             &root_key,
             self.identity_state.identity_id,
             mk,
             node_key.seed(),
-        );
+        ) {
+            Ok(pt) => pt,
+            Err(e) => {
+                self.identity_state.error = Some(e);
+                return;
+            }
+        };
         let sealed = vault::encrypt_vault(&plaintext, &self.identity_state.save_password);
         drop(plaintext);
         self.identity_state.save_password.zeroize();

@@ -14,7 +14,7 @@ name = "z2z"
 relay-server = []
 
 [dependencies]
-# Pinned exactly, same versions and features as crates/zid.
+# Pinned exactly, same versions and features as standalone ZID.
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 ml-kem = { version = "=0.3.4", default-features = false, features = ["alloc", "hazmat", "zeroize"] }
 # OS randomness in the rand_core 0.10 API that ml-dsa and ml-kem expect.

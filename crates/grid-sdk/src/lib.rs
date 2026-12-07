@@ -50,12 +50,14 @@ pub use grid_crypto::{
     decrypt_sector, encrypt_sector, pad_to_bucket, unpad_from_bucket, SectorKey,
 };
 pub use grid_programs_interlink::{
-    add_members, create_channel_key, open_channel_key, sector_id_for_channel_keys, ChannelId,
-    ChannelKeyError, ChannelKeyRecord, InterlinkDescriptor, ZMessage,
+    add_members, create_channel_key, open_channel_key, read_machine_public_key,
+    sector_id_for_channel_keys, ChannelId, ChannelKeyError, ChannelKeyRecord, InterlinkDescriptor,
+    ZMessage,
 };
 pub use grid_programs_zid::{ZidDescriptor, ZidMessage};
 pub use grid_proof_stark::StarkError;
 pub use zid::{
     Fingerprint, IdentityId, IdentitySigningKey, IdentityVerifyingKey, MachineId,
     MachineKeyCapabilities, MachineKeyPair, MachinePublicKey, ShamirShare, Signature,
+    SigningContext, SigningRole,
 };

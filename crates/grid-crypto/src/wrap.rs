@@ -1,10 +1,9 @@
 //! Sector key wrapping for one recipient machine.
 //!
-//! Suite [`ENVELOPE_SUITE_V2`] (id 1): ML-KEM-1024 key encapsulation to the
-//! recipient, HKDF-SHA-512 key derivation, XChaCha20-Poly1305 key wrapping,
-//! and an ML-DSA-87 signature by the sender over every entry. The signature
-//! replaces the implicit sender authentication that X25519 used to provide
-//! and is verified before any decapsulation is attempted.
+//! Both suites use ML-KEM-1024 and XChaCha20-Poly1305 and verify the sender's
+//! ML-DSA-87 signature before decapsulation. New entries use zid v3 machine
+//! fingerprints, key derivation and contextual signatures. Suite 1 remains
+//! supported for reading existing envelopes.
 
 use std::fmt;
 
@@ -26,6 +25,26 @@ use crate::{CryptoError, SectorKey};
 /// Envelope suite 1: ML-KEM-1024 + ML-DSA-87 + HKDF-SHA-512 +
 /// XChaCha20-Poly1305.
 pub const ENVELOPE_SUITE_V2: u8 = 1;
+/// Envelope suite 2: zid v3 fingerprints, KEM key derivation and contextual signatures.
+pub const ENVELOPE_SUITE_V3: u8 = 2;
+
+const PURPOSE: &str = "grid-sector-key-wrap";
+
+mod fingerprint_bytes {
+    use serde::{Deserializer, Serializer};
+    use zid::Fingerprint;
+
+    pub fn serialize<S: Serializer>(fp: &Fingerprint, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(fp.as_bytes())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Fingerprint, D::Error> {
+        let bytes: serde_bytes::ByteBuf = serde_bytes::deserialize(deserializer)?;
+        Fingerprint::from_bytes(&bytes).map_err(serde::de::Error::custom)
+    }
+}
 
 /// HKDF salt for the wrap key.
 const WRAP_SALT: &[u8] = b"grid:sector-key-wrap:v2";
@@ -49,14 +68,14 @@ const SIGNATURE_LEN: usize = 1 + ML_DSA_87_SIGNATURE_LEN;
 /// ML-DSA-87 signature over the entry and its program/sector context.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyEnvelopeEntry {
-    /// Envelope suite id; only [`ENVELOPE_SUITE_V2`] is supported.
+    /// Envelope suite id (1 for legacy reads, 2 for new entries).
     pub suite: u8,
     /// Fingerprint of the recipient machine key.
-    #[serde(with = "serde_bytes")]
-    pub recipient: [u8; 32],
+    #[serde(with = "fingerprint_bytes")]
+    pub recipient: Fingerprint,
     /// Fingerprint of the sender machine key.
-    #[serde(with = "serde_bytes")]
-    pub sender: [u8; 32],
+    #[serde(with = "fingerprint_bytes")]
+    pub sender: Fingerprint,
     /// Encoded [`EncapBundle`] (ML-KEM-1024 ciphertext to the recipient).
     #[serde(with = "serde_bytes")]
     pub kem_ciphertext: Vec<u8>,
@@ -71,12 +90,12 @@ pub struct KeyEnvelopeEntry {
 impl KeyEnvelopeEntry {
     /// Fingerprint of the recipient machine key.
     pub fn recipient_fingerprint(&self) -> Fingerprint {
-        Fingerprint::from(self.recipient)
+        self.recipient
     }
 
     /// Fingerprint of the sender machine key.
     pub fn sender_fingerprint(&self) -> Fingerprint {
-        Fingerprint::from(self.sender)
+        self.sender
     }
 }
 
@@ -102,17 +121,17 @@ fn derive_wrap_key(
     shared_secret: &SharedSecret,
     program_id: &ProgramId,
     sector_id: &SectorId,
-    recipient: &[u8; 32],
-    sender: &[u8; 32],
+    recipient: &Fingerprint,
+    sender: &Fingerprint,
     kem_ciphertext: &[u8],
 ) -> Result<Zeroizing<[u8; KEY_LEN]>, CryptoError> {
-    let hk = Hkdf::<Sha512>::new(Some(WRAP_SALT), shared_secret.as_bytes());
+    let hk = Hkdf::<Sha512>::new(Some(WRAP_SALT), shared_secret.expose_raw());
     let sector = sector_id.as_bytes();
     let mut info = Vec::with_capacity(32 + sector.len() + 32 + 32 + kem_ciphertext.len());
     info.extend_from_slice(program_id.as_bytes());
     info.extend_from_slice(sector);
-    info.extend_from_slice(recipient);
-    info.extend_from_slice(sender);
+    info.extend_from_slice(recipient.as_bytes());
+    info.extend_from_slice(sender.as_bytes());
     info.extend_from_slice(kem_ciphertext);
 
     let mut wrap_key = Zeroizing::new([0u8; KEY_LEN]);
@@ -128,16 +147,16 @@ fn wrap_aad(
     suite: u8,
     program_id: &ProgramId,
     sector_id: &SectorId,
-    recipient: &[u8; 32],
-    sender: &[u8; 32],
+    recipient: &Fingerprint,
+    sender: &Fingerprint,
 ) -> Vec<u8> {
     let sector = sector_id.as_bytes();
     let mut aad = Vec::with_capacity(1 + 32 + sector.len() + 32 + 32);
     aad.push(suite);
     aad.extend_from_slice(program_id.as_bytes());
     aad.extend_from_slice(sector);
-    aad.extend_from_slice(recipient);
-    aad.extend_from_slice(sender);
+    aad.extend_from_slice(recipient.as_bytes());
+    aad.extend_from_slice(sender.as_bytes());
     aad
 }
 
@@ -154,8 +173,8 @@ fn signed_message(
     suite: u8,
     program_id: &ProgramId,
     sector_id: &SectorId,
-    recipient: &[u8; 32],
-    sender: &[u8; 32],
+    recipient: &Fingerprint,
+    sender: &Fingerprint,
     kem_ciphertext: &[u8],
     wrapped_key: &[u8],
 ) -> Vec<u8> {
@@ -174,18 +193,17 @@ fn signed_message(
     msg.push(suite);
     msg.extend_from_slice(program_id.as_bytes());
     push_len_prefixed(&mut msg, sector);
-    msg.extend_from_slice(recipient);
-    msg.extend_from_slice(sender);
+    msg.extend_from_slice(recipient.as_bytes());
+    msg.extend_from_slice(sender.as_bytes());
     push_len_prefixed(&mut msg, kem_ciphertext);
     push_len_prefixed(&mut msg, wrapped_key);
     msg
 }
 
-/// Wrap a [`SectorKey`] for a recipient machine (suite [`ENVELOPE_SUITE_V2`]).
+/// Wrap a [`SectorKey`] for a recipient machine (suite [`ENVELOPE_SUITE_V3`]).
 ///
 /// 1. Encapsulates a fresh ML-KEM-1024 shared secret to `recipient_public`.
-/// 2. Derives a wrap key with HKDF-SHA-512, bound to the program, sector,
-///    both fingerprints and the KEM ciphertext.
+/// 2. Derives a wrap key bound to the purpose, recipient public key and KEM bundle.
 /// 3. Encrypts the sector key with XChaCha20-Poly1305 (random nonce, AAD
 ///    `suite || program_id || sector_id || recipient || sender`).
 /// 4. Signs the entry and its context with the sender's ML-DSA-87 key.
@@ -196,20 +214,13 @@ pub fn wrap_sector_key(
     program_id: &ProgramId,
     sector_id: &SectorId,
 ) -> Result<KeyEnvelopeEntry, CryptoError> {
-    let suite = ENVELOPE_SUITE_V2;
-    let recipient = *recipient_public.fingerprint().as_bytes();
-    let sender_fp = *sender.public_key().fingerprint().as_bytes();
+    let suite = ENVELOPE_SUITE_V3;
+    let recipient = recipient_public.fingerprint();
+    let sender_fp = sender.public_key().fingerprint();
 
     let (shared_secret, bundle) = recipient_public.encapsulate()?;
     let kem_ciphertext = bundle.to_bytes();
-    let wrap_key = derive_wrap_key(
-        &shared_secret,
-        program_id,
-        sector_id,
-        &recipient,
-        &sender_fp,
-        &kem_ciphertext,
-    )?;
+    let wrap_key = shared_secret.derive_key::<KEY_LEN>(PURPOSE, recipient_public, &bundle)?;
     drop(shared_secret);
 
     let cipher = XChaCha20Poly1305::new((&*wrap_key).into());
@@ -239,7 +250,9 @@ pub fn wrap_sector_key(
         &kem_ciphertext,
         &wrapped_key,
     );
-    let signature = sender.sign(&msg)?.to_bytes();
+    let signature = sender
+        .sign(&zid::SigningContext::machine(PURPOSE)?, &msg)?
+        .to_bytes();
 
     Ok(KeyEnvelopeEntry {
         suite,
@@ -265,14 +278,17 @@ pub fn unwrap_sector_key(
     program_id: &ProgramId,
     sector_id: &SectorId,
 ) -> Result<SectorKey, CryptoError> {
-    if entry.suite != ENVELOPE_SUITE_V2 {
-        return Err(CryptoError::UnsupportedSuite(entry.suite));
-    }
-
-    let expected_recipient = recipient.public_key().fingerprint();
-    let expected_sender = sender_public.fingerprint();
-    let keys_match = entry.recipient.ct_eq(expected_recipient.as_bytes())
-        & entry.sender.ct_eq(expected_sender.as_bytes());
+    let recipient_public = recipient.public_key();
+    let (expected_recipient, expected_sender) = match entry.suite {
+        ENVELOPE_SUITE_V2 => (
+            recipient_public.fingerprint_v2(),
+            sender_public.fingerprint_v2(),
+        ),
+        ENVELOPE_SUITE_V3 => (recipient_public.fingerprint(), sender_public.fingerprint()),
+        other => return Err(CryptoError::UnsupportedSuite(other)),
+    };
+    let keys_match =
+        entry.recipient.ct_eq(&expected_recipient) & entry.sender.ct_eq(&expected_sender);
     if !bool::from(keys_match) {
         return Err(CryptoError::EnvelopeKeyMismatch);
     }
@@ -298,21 +314,30 @@ pub fn unwrap_sector_key(
         &entry.kem_ciphertext,
         &entry.wrapped_key,
     );
-    sender_public
-        .verify(&msg, &signature)
-        .map_err(|_| CryptoError::EnvelopeSignatureInvalid)?;
+    match entry.suite {
+        ENVELOPE_SUITE_V2 => sender_public.verify_legacy(&msg, &signature),
+        ENVELOPE_SUITE_V3 => {
+            sender_public.verify(&zid::SigningContext::machine(PURPOSE)?, &msg, &signature)
+        }
+        other => return Err(CryptoError::UnsupportedSuite(other)),
+    }
+    .map_err(|_| CryptoError::EnvelopeSignatureInvalid)?;
 
     let bundle = EncapBundle::from_bytes(&entry.kem_ciphertext)
         .map_err(|_| CryptoError::MalformedEnvelope("kem_ciphertext encoding"))?;
     let shared_secret = recipient.decapsulate(&bundle)?;
-    let wrap_key = derive_wrap_key(
-        &shared_secret,
-        program_id,
-        sector_id,
-        &entry.recipient,
-        &entry.sender,
-        &entry.kem_ciphertext,
-    )?;
+    let wrap_key = match entry.suite {
+        ENVELOPE_SUITE_V2 => derive_wrap_key(
+            &shared_secret,
+            program_id,
+            sector_id,
+            &entry.recipient,
+            &entry.sender,
+            &entry.kem_ciphertext,
+        )?,
+        ENVELOPE_SUITE_V3 => shared_secret.derive_key(PURPOSE, &recipient_public, &bundle)?,
+        other => return Err(CryptoError::UnsupportedSuite(other)),
+    };
     drop(shared_secret);
 
     let cipher = XChaCha20Poly1305::new((&*wrap_key).into());

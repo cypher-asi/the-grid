@@ -61,7 +61,7 @@ pub(crate) enum KeyState {
 
 /// The user's SIGN machine key and the Interlink program.
 pub(crate) struct InterlinkIdentity {
-    pub machine_did: String,
+    pub can_encrypt: bool,
     pub keypair: Arc<MachineKeyPair>,
     pub program_id: ProgramId,
     /// Hex of `MachinePublicKey::to_bytes()`, for sharing with creators.
@@ -185,11 +185,11 @@ impl InterlinkState {
         let (Some(identity), Some(session)) = (&self.identity, &self.session) else {
             return false;
         };
-        let mine = identity.keypair.public_key().fingerprint();
-        session
-            .record
-            .as_ref()
-            .and_then(|r| r.creator_fingerprint().ok())
-            .is_some_and(|creator| creator == mine)
+        identity.can_encrypt
+            && session
+                .record
+                .as_ref()
+                .and_then(|r| r.creator_public_key().ok())
+                .is_some_and(|creator| creator == identity.keypair.public_key())
     }
 }

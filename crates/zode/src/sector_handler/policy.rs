@@ -17,6 +17,7 @@ use grid_core::{
     ErrorCode, GossipSectorAppend, ProgramId, ProofSystem, SectorAppendRequest,
     SectorBatchAppendEntry, SectorId, ShapeProof, WriterSignature,
 };
+use grid_crypto::VerifiedWriter;
 use grid_programs_zid::{sector_id_for_owner, ZidMessage};
 use grid_proof::{ProofError, ShapeStatement};
 use grid_storage::SectorStore;
@@ -124,7 +125,7 @@ impl<S: SectorStore> SectorRequestHandler<S> {
         &self,
         candidate: &AppendCandidate<'_>,
         origin: RequestOrigin,
-    ) -> Result<Option<Fingerprint>, GossipRejectReason> {
+    ) -> Result<Option<VerifiedWriter>, GossipRejectReason> {
         let Some(writer) = candidate.writer else {
             return match origin {
                 RequestOrigin::Local => Ok(None),
@@ -134,7 +135,7 @@ impl<S: SectorStore> SectorRequestHandler<S> {
                 }
             };
         };
-        grid_crypto::verify_append(
+        grid_crypto::verify_append_writer(
             writer,
             candidate.program_id,
             candidate.sector_id,
@@ -202,7 +203,7 @@ fn proof_reject_reason(error: ProofError) -> GossipRejectReason {
 fn check_write_policy(
     candidate: &AppendCandidate<'_>,
     rules: &ProgramRules,
-    writer: Option<Fingerprint>,
+    writer: Option<VerifiedWriter>,
 ) -> Result<(), GossipRejectReason> {
     match rules.write_policy {
         WritePolicy::Authenticated => Ok(()),
@@ -218,10 +219,11 @@ fn check_write_policy(
 /// public record there must name the writer as owner with a matching key.
 fn check_owner(
     candidate: &AppendCandidate<'_>,
-    writer: Fingerprint,
+    writer: VerifiedWriter,
 ) -> Result<(), GossipRejectReason> {
-    let did = writer.to_did();
-    if sector_id_for_owner(&did) != *candidate.sector_id {
+    if sector_id_for_owner(&writer.fingerprint().to_did()) != *candidate.sector_id
+        && sector_id_for_owner(&writer.historical_fingerprint().to_did()) != *candidate.sector_id
+    {
         return Err(GossipRejectReason::WriterNotAllowed);
     }
     if candidate.mode == ChannelMode::Public {
@@ -231,7 +233,10 @@ fn check_owner(
             }
         })?;
         let owner_ok = Fingerprint::from_did(&record.owner_did)
-            .map(|owner| owner == writer)
+            .map(|owner| {
+                writer.matches(owner)
+                    && sector_id_for_owner(&record.owner_did) == *candidate.sector_id
+            })
             .unwrap_or(false);
         if !owner_ok || record.verify_owner().is_err() {
             return Err(GossipRejectReason::WriterNotAllowed);

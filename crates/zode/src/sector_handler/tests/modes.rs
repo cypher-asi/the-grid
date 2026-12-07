@@ -319,7 +319,7 @@ fn layout_programs_take_record_proofs_and_reject_plain_ones() {
     let h = layout_handler(&storage);
     let sector_key = SectorKey::from_bytes([9; 32]);
     let msg = ZMessage {
-        sender_did: key(1).did(),
+        sender_did: key(1).fingerprint_v2().to_did(),
         channel_id: ChannelId::new(vec![1; 16]),
         content: "proved record".into(),
         timestamp_ms: 7,

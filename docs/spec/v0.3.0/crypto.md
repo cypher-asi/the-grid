@@ -1,9 +1,11 @@
 # Cryptography (v0.3.0)
 
+This document records the v0.3 protocol. For current writes and migration reads, see [ZID compatibility](../../zid-compatibility.md).
+
 This document specifies the keys, encodings and constructions the GRID uses outside the
 transport. The transport (handshake, records, channel envelopes, peer records) is in
 [z2z.md](z2z.md); shape proofs and spend proofs are in [proofs.md](proofs.md). The code is the
-reference: `crates/zid`, `crates/grid-crypto`, `crates/grid-core/src/writer.rs`,
+reference: [standalone ZID](https://github.com/cypher-asi/zid), `crates/grid-crypto`, `crates/grid-core/src/writer.rs`,
 `crates/grid-net/src/identity.rs` and `crates/zode-bin/src/vault/`.
 
 ## Principles

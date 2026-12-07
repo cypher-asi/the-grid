@@ -62,12 +62,12 @@ pub(crate) fn resolve_key(
     let sector_id = sector_id_for_channel_keys(channel_id);
     let creator = match pinned_creator {
         Some(creator) => *creator,
-        None => match grid_sdk::first_channel_key_creator(
-            entries, program_id, &sector_id, channel_id,
-        ) {
-            Some(creator) => creator,
-            None => return KeyUpdate::NoRecord,
-        },
+        None => {
+            match grid_sdk::first_channel_key_creator(entries, program_id, &sector_id, channel_id) {
+                Some(creator) => creator,
+                None => return KeyUpdate::NoRecord,
+            }
+        }
     };
     let Some(record) = grid_sdk::latest_channel_key_record_by(
         entries, program_id, &sector_id, channel_id, &creator,
@@ -85,15 +85,16 @@ pub(crate) fn resolve_key(
     }
 }
 
-/// Parse a member's machine public key pasted as hex of
-/// `MachinePublicKey::to_bytes()` (whitespace is ignored).
+/// Parse only the recipient address. The strict v1 reader discards the
+/// unauthenticated capability and epoch claims; v2 carries no claims.
 pub(crate) fn parse_member_key(text: &str) -> Result<MachinePublicKey, String> {
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     if compact.is_empty() {
         return Err("Paste the member's machine public key (hex).".into());
     }
     let bytes = hex::decode(&compact).map_err(|e| format!("Not valid hex: {e}"))?;
-    MachinePublicKey::from_bytes(&bytes).map_err(|e| format!("Not a machine public key: {e}"))
+    grid_programs_interlink::read_machine_public_key(&bytes)
+        .map_err(|e| format!("Not a machine public key: {e}"))
 }
 
 /// DIDs of the members a record wraps the key to, creator included.
@@ -103,6 +104,38 @@ pub(crate) fn member_dids(record: &ChannelKeyRecord) -> Vec<String> {
         .iter()
         .map(|e| e.recipient_fingerprint().to_did())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recipient_encodings_are_addresses_only_and_must_be_exact() {
+        let key = zid::testkit::derive_machine_keypair_from_seed(
+            &[3; 32],
+            zid::IdentityId::new([1; 16]),
+            zid::MachineId::new([2; 16]),
+            1,
+            zid::MachineKeyCapabilities::ENCRYPT,
+        )
+        .unwrap()
+        .public_key();
+        let mut v1 = vec![zid::MachinePublicKeyV1::VERSION];
+        v1.extend(key.ml_dsa_bytes());
+        v1.extend(key.ml_kem_bytes());
+        // Both metadata fields are untrusted; even a SIGN-only claim has
+        // no bearing on whether this address can receive an envelope.
+        v1.extend(zid::MachineKeyCapabilities::SIGN.bits().to_le_bytes());
+        v1.extend(u64::MAX.to_le_bytes());
+        for mut bytes in [key.to_bytes(), v1] {
+            assert_eq!(parse_member_key(&hex::encode(&bytes)).unwrap(), key);
+            bytes.push(0);
+            assert!(parse_member_key(&hex::encode(&bytes)).is_err());
+            bytes.truncate(bytes.len() - 2);
+            assert!(parse_member_key(&hex::encode(&bytes)).is_err());
+        }
+    }
 }
 
 /// What a key watcher watches.

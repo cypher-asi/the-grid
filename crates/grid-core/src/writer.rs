@@ -71,9 +71,10 @@ impl<'de> Deserialize<'de> for ChannelMode {
     }
 }
 
-/// An append's writer: the encoded ML-DSA-87 verifying key
-/// (`zid::IdentityVerifyingKey::to_bytes`) and the encoded signature
-/// (`zid::Signature::to_bytes`) over [`append_signing_bytes`].
+/// An append's signed writer record. `grid-crypto` dispatches on the key
+/// encoding: legacy tagged ML-DSA key, or a versioned Grid header plus
+/// the standalone identity or machine public key. The signature is a ZID
+/// tagged signature in both formats.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriterSignature {
     /// Encoded verifying key of the writer.

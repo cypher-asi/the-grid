@@ -45,13 +45,17 @@ fn message(n: u64) -> (ZMessage, SectorId) {
     let key = writer_key(1);
     let timestamp_ms = 70_000 + n;
     let msg = ZMessage {
-        sender_did: key.did(),
+        sender_did: key.fingerprint_v2().to_did(),
         channel_id: channel(),
         content: format!("negative proof test {n}"),
         timestamp_ms,
     };
-    let sector =
-        sector_id_for_message(&channel(), ChannelMode::Encrypted, timestamp_ms, &key.did());
+    let sector = sector_id_for_message(
+        &channel(),
+        ChannelMode::Encrypted,
+        timestamp_ms,
+        &key.fingerprint_v2().to_did(),
+    );
     (msg, sector)
 }
 

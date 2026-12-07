@@ -51,7 +51,7 @@ fn topic_format() {
 }
 
 fn record_for(seed: u8) -> ZidMessage {
-    let key = derive_identity_signing_key_from_seed([seed; 32], IdentityId::new([seed; 16]))
+    let key = derive_identity_signing_key_from_seed(&[seed; 32], IdentityId::new([seed; 16]))
         .expect("identity key");
     ZidMessage {
         owner_did: key.did(),
@@ -64,6 +64,21 @@ fn record_for(seed: u8) -> ZidMessage {
 #[test]
 fn verify_owner_accepts_the_matching_key() {
     record_for(1).verify_owner().expect("owner");
+}
+
+/// The historical DID still addresses the original owner sector.
+#[test]
+fn legacy_owner_did_matches_only_its_original_key() {
+    let mut record = record_for(1);
+    let key = ::zid::IdentityVerifyingKey::from_bytes(&record.owner_key).unwrap();
+    record.owner_did = key.fingerprint_v2().to_did();
+    let bytes = record.encode_canonical().unwrap();
+    ZidMessage::decode_canonical(&bytes)
+        .unwrap()
+        .verify_owner()
+        .unwrap();
+    record.owner_key = record_for(2).owner_key;
+    assert!(record.verify_owner().is_err());
 }
 
 #[test]

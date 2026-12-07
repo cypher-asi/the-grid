@@ -50,10 +50,7 @@ git clone https://github.com/cypher-asi/the-grid && cd the-grid
 cargo build
 ```
 
-The `zid` identity crate lives in this workspace at `crates/zid`. It is a
-post-quantum-only fork (ML-DSA-87 signatures, ML-KEM-1024 key agreement,
-`did:zid:` fingerprint DIDs) of the upstream
-[zid](https://github.com/cypher-asi/zid) crate, which is not used here.
+Cargo fetches the pinned [standalone ZID](https://github.com/cypher-asi/zid) library. No sibling checkout is needed. See [ZID compatibility](zid-compatibility.md) before upgrading an existing deployment.
 
 ### Desktop GUI
 

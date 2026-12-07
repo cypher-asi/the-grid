@@ -324,3 +324,18 @@ fn export_and_recover_root_key() {
     let recovered = recover_root_key(&shares[..SHARE_THRESHOLD]).unwrap();
     assert_eq!(recovered.as_bytes(), nk.as_bytes());
 }
+
+#[test]
+fn opens_stored_pre_pin_vault_with_original_did() {
+    let bytes = include_bytes!("../../../../tests/fixtures/pre-pin/records/vault.zvlt");
+    let (vault, _) = super::decrypt_vault(bytes, "public-grid-fixture").unwrap();
+    let owner = zid::derive_identity_signing_key(
+        &zid::NeuralKey::from_bytes(&vault.root_key),
+        zid::IdentityId::new(vault.identity_id),
+    )
+    .unwrap();
+    assert_eq!(
+        owner.fingerprint_v2().to_did(),
+        "did:zid:BZ2nC9N8C3UWwT27YbhiyMPhMspdcDWQhz3jwbX5UioC"
+    );
+}
