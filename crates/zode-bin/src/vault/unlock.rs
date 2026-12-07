@@ -194,11 +194,9 @@ mod tests {
     }
 
     fn fixture() -> VaultPlaintext {
-        let hex: String =
-            include_str!("../../../../tests/fixtures/pre-pin/vault-plaintext.cbor.hex")
-                .split_whitespace()
-                .collect();
-        ciborium::from_reader(hex::decode(hex).unwrap().as_slice()).unwrap()
+        let bytes =
+            include_bytes!("../../../../tests/fixtures/pre-pin/records/vault-plaintext.cbor");
+        ciborium::from_reader(bytes.as_slice()).unwrap()
     }
 
     #[test]
